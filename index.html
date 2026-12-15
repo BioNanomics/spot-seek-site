@@ -36,7 +36,7 @@
   form { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
   input[type=search], select, button { font: inherit; height: 48px; border-radius: 6px; }
   input[type=search], select { border: 1px solid var(--field); background: var(--bg); color: var(--fg); }
-  input[type=search] { font-size: 1.25rem; font-weight: 600; padding: 0 14px; width: 9ch; min-width: 130px; }
+  input[type=search] { font-size: 1.25rem; font-weight: 600; padding: 0 14px; width: 13ch; min-width: 190px; }
   input[type=search]::placeholder { color: var(--muted); font-weight: 400; opacity: 1; }
   select { padding: 0 10px; max-width: 100%; }
   button { padding: 0 20px; border: 0; cursor: pointer; background: var(--accent); color: var(--accent-fg); font-weight: 650; }
@@ -82,6 +82,11 @@
   .menu .list p:first-child { margin-top: 0; border-top: 0; padding-top: 6px; }
   .menu .clear { position: sticky; bottom: -6px; margin: 6px 0 -6px; padding: 4px 14px 8px; background: var(--bg); border-top: 1px solid var(--line); }
   .shot .by { color: var(--muted); }
+  /* Several teams: each number with its name, smaller so they fit. */
+  #team-title.several { gap: 8px 32px; }
+  #team-title.several div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+  #team-title.several b { font-size: clamp(2.5rem, 6vw, 4.5rem); }
+  #team-title.several span { font-size: clamp(1.1rem, 2vw, 1.5rem); }
   #team-title.words { font-size: clamp(2rem, 5vw, 3.25rem); font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; }
   .shot p { margin: 6px 0 8px; font-variant-numeric: tabular-nums; }
   .shot p a { font-weight: 700; text-decoration: none; margin-right: 10px; }
@@ -146,8 +151,8 @@
   </picture></a></h1>
   <p class="lede">Find your team in FIRST Indiana Robotics event photos.</p>
   <form id="f" role="search">
-    <input id="team" type="search" inputmode="numeric" pattern="[0-9]*" maxlength="5"
-           placeholder="3494" aria-label="Team number" autocomplete="off">
+    <input id="team" type="search" inputmode="numeric" maxlength="80"
+           placeholder="3494, 1501" aria-label="Team numbers, separated by commas" autocomplete="off">
     <button type="submit">Find photos</button>
     <details id="event" class="menu" hidden><summary><span></span></summary><div class="list"></div></details>
   </form>
@@ -218,6 +223,12 @@ function el(tag, attrs = {}, ...kids) {
   return e;
 }
 
+// "3494, 1501" -> ["3494", "1501"]. Anything may separate the numbers. Empty if one can't be a team.
+function teamsIn(text) {
+  const all = [...new Set(text.match(/[0-9]+/g) || [])];
+  return all.every((t) => /^[1-9][0-9]{0,4}$/.test(t)) ? all : [];
+}
+
 const count = (n, one, many) => n + " " + (n === 1 ? one : many || one + "s");
 const nameOf = (team) => (index.names || {})[team] || "";
 
@@ -266,7 +277,7 @@ function teamUrl(team) {
   for (const id of ["match", "camera"]) for (const v of picked[id]) q.append(id, v);
   if ($("sort").value) q.set("sort", $("sort").value);
   if (!team) q.delete("team");
-  return q.size ? "?" + q : "./";
+  return q.size ? "?" + String(q).replaceAll("%2C", ",") : "./";
 }
 
 // Every photo in the index once, with all the teams read in it, for browsing without a team.
@@ -362,8 +373,8 @@ function fillMenu(id, everything, items) {
 
 function arrange(list) {
   return list.sort($("sort").value === "time" ? (a, b) => a[6][0] - b[6][0] :
-    // Strongest evidence first, then most certain.
-    (a, b) => (b[4] || 2) - (a[4] || 2) || b[3] - a[3]);
+    // Photos with more of the searched teams first, then strongest evidence, then most certain.
+    (a, b) => (b.found || 1) - (a.found || 1) || (b[4] || 2) - (a[4] || 2) || b[3] - a[3]);
 }
 
 // One section per event, newest first. each(photo, loadNow) draws one photo.
@@ -456,9 +467,11 @@ function browse() {
   sections(rows, (p, now) => {
     const teams = p.teams.map((t) => t.team);
     return el("div", { class: "shot" }, photo(p, teams.join(", "), p.teams.map((t) => t.box), now),
-      el("p", {}, ...p.teams.map(({ team }) => el("a", { href: "?" + new URLSearchParams({ team }), title: nameOf(team) }, team)), ...madeBy(p)));
+      el("p", {}, ...p.teams.map(teamLink), ...madeBy(p)));
   });
 }
+
+const teamLink = ({ team }) => el("a", { href: "?" + new URLSearchParams({ team }), title: nameOf(team) }, team);
 
 // When comparing cameras, say which one took each photo.
 const madeBy = (p) => picked.camera.size > 1 ? [el("span", { class: "by" }, cameraOf(p))] : [];
@@ -488,51 +501,85 @@ function home() {
   out.append(el("section", {}, el("h3", {}, "Teams with photos ", el("span", {}, String(teams.length))), list));
 }
 
-async function show(team, step) {
-  const mine = ++shown;
-  if (!/^[1-9][0-9]{0,4}$/.test(team)) {
+// One row per photo from each team's list, using only hits of at least min. row.teams: the searched
+// teams in it; row.found: how many.
+function merge(teams, lists, min) {
+  const byPhoto = new Map();
+  lists.forEach((list, i) => {
+    for (const p of list) {
+      if (p[3] < min) continue;
+      if (!byPhoto.has(p[1])) byPhoto.set(p[1], Object.assign([...p], { teams: [], found: 0 }));
+      const row = byPhoto.get(p[1]);
+      row.teams.push({ team: teams[i], box: p[5] });
+      row.found++;
+      if (p[3] > row[3]) { row[3] = p[3]; row[4] = p[4]; }
+    }
+  });
+  return [...byPhoto.values()];
+}
+
+// Every photo with any of the teams in text.
+async function show(text, step) {
+  const mine = ++shown, teams = teamsIn(text), several = teams.length > 1;
+  if (!teams.length) {
     clear();
-    $("status").textContent = "Enter a team number, like 3494.";
+    $("filters").hidden = true;
+    $("status").textContent = "Enter a team number, like 3494, or several, like 3494, 1501.";
     return;
   }
-  if (step) setUrl(team, step);
-  const everywhere = await photosFor(team);
+  $("team").value = teams.join(", ");
+  if (step) setUrl(teams.join(","), step);
+  const lists = await Promise.all(teams.map(photosFor));
   if (mine !== shown) return;
   clear();
   document.body.classList.add("team");
-  const name = nameOf(team);
-  $("team-title").replaceChildren(el("b", {}, team), el("span", {}, name));
+  const title = teams.map((t) => [el("b", {}, t), el("span", {}, nameOf(t))]);
+  $("team-title").replaceChildren(...(several ? title.map((kids) => el("div", {}, ...kids)) : title[0]));
+  $("team-title").className = several ? "several" : "";
   $("team-title").hidden = false;
-  document.title = "Team " + team + (name ? " " + name : "") + " photos | SPOT Seek";
+  document.title = (several ? "Teams " + teams.join(", ") : ("Team " + teams[0] + " " + nameOf(teams[0])).trim()) + " photos | SPOT Seek";
+  const who = several ? "teams " + teams.slice(0, -1).join(", ") + " or " + teams.at(-1) : "team " + teams[0];
 
   const cut = 100 * (maybes ? index.maybe : index.show);
-  const sure = everywhere.filter((p) => p[3] >= cut);
+  const sure = merge(teams, lists, cut);
   const fits = (p) => inEvents(p[2]) && inMatch(p) && fromCamera(p);
   fillFilters(sure.filter((p) => inEvents(p[2])));
   const rows = sure.filter(fits);
-  const hidden = everywhere.filter(fits).length - rows.length;
+  const hidden = lists.flat().filter((p) => p[3] < cut && fits(p)).length;
   const elsewhere = sure.length - rows.length;
   const events = sections(rows, (p, now) => {
-    const shot = photo(p, team, [p[5]], now), by = madeBy(p);
-    return by.length ? el("div", { class: "shot" }, shot, el("p", {}, ...by)) : shot;
+    const names = p.teams.map((t) => t.team).join(", ");
+    const shot = photo(p, names, p.teams.map((t) => t.box), now), under = [...(several ? p.teams.map(teamLink) : []), ...madeBy(p)];
+    return under.length ? el("div", { class: "shot" }, shot, el("p", {}, ...under)) : shot;
   });
 
   if (rows.length) {
-    $("status").textContent = count(rows.length, "photo") + (events > 1 ? " from " + events + " events" : "");
+    const together = several ? rows.filter((p) => p.found === teams.length).length : 0;
+    const missing = teams.filter((t) => !rows.some((p) => p.teams.some((x) => x.team === t)));
+    $("status").textContent = count(rows.length, "photo") + (events > 1 ? " from " + events + " events" : "") +
+      (together ? ", " + together + " with " + (teams.length === 2 ? "both teams" : "all " + teams.length + " teams") : "") +
+      (missing.length ? ". None of " + missing.join(" or ") + (picked.event.size || picked.match.size || picked.camera.size ? " with these filters." : " yet.") : "");
   } else if (picked.match.size || picked.camera.size) {
-    $("status").textContent = "No photos of team " + team + " fit these filters.";
+    $("status").textContent = "No photos of " + who + " fit these filters.";
     $("filters").hidden = false;
     action("Clear filters", clearFilters);
   } else {
-    $("status").textContent = "No photos of team " + team + (picked.event.size ? " from " + pickNames("event", 2).replace(/^All/, "all") : "") + " yet.";
+    $("status").textContent = "No photos of " + who + (picked.event.size ? " from " + pickNames("event", 2).replace(/^All/, "all") : "") + " yet.";
     if (elsewhere) action("See " + count(elsewhere, "photo") + " from other events",
       () => { picked.event.clear(); go("push"); });
     else if (!hidden) action("See all teams with photos", () => { $("team").value = ""; history.pushState(null, "", "./"); fromUrl(); });
   }
+  // Phone number pads often have no comma, so this types it.
+  action("Add another team", () => {
+    const box = $("team");
+    box.value = teams.join(", ") + ", ";
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  });
   if (hidden) action("Show " + count(hidden, "less certain match", "less certain matches"),
-    () => { maybes = true; show(team, false); });
-  else if (rows.some((p) => p[3] < 100 * index.show)) action("Hide less certain matches",
-    () => { maybes = false; show(team, false); });
+    () => { maybes = true; show(text, false); });
+  else if (lists.flat().some((p) => p[3] >= cut && p[3] < 100 * index.show && fits(p))) action("Hide less certain matches",
+    () => { maybes = false; show(text, false); });
 }
 
 // Put the current search and filters in the address. step: "push" makes it a step for the Back
@@ -567,9 +614,9 @@ function fromUrl() {
 
 $("f").addEventListener("submit", (e) => {
   e.preventDefault();
-  const team = $("team").value.trim();
-  // A new team starts with all its photos, not the last one's filters.
-  if (team !== new URLSearchParams(location.search).get("team")) { picked.match.clear(); picked.camera.clear(); }
+  const before = teamsIn(new URLSearchParams(location.search).get("team") || "");
+  // A new team starts with all its photos, not the last one's filters. Adding a team keeps them.
+  if (!teamsIn($("team").value).some((t) => before.includes(t))) { picked.match.clear(); picked.camera.clear(); }
   go("push");
 });
 $("sort").addEventListener("change", () => go("push"));
