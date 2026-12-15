@@ -57,6 +57,13 @@
   #status:empty { display: none; }
   #actions { display: flex; flex-wrap: wrap; gap: 0 24px; margin-top: 4px; }
   #actions:empty { display: none; }
+  #filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+  #filters select { height: 44px; }
+  #filters select.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+  #team-title.words { font-size: clamp(2rem, 5vw, 3.25rem); font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; }
+  .shot p { margin: 6px 0 8px; font-variant-numeric: tabular-nums; }
+  .shot p a { font-weight: 700; text-decoration: none; margin-right: 10px; }
+  .shot p a:hover { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 3px; text-underline-offset: 4px; }
 
   section { margin: 32px 0 0; }
   section h3 { font-size: 1.25rem; letter-spacing: -0.01em; margin: 0 0 12px; }
@@ -104,7 +111,8 @@
     h1 img { height: 72px; margin: -12px 0 -12px -6px; }
     form { width: 100%; }
     input[type=search] { flex: 1 1 0; width: auto; min-width: 0; }
-    select { flex-basis: 100%; }
+    form select { flex-basis: 100%; }
+    #filters select { flex: 1 1 40%; min-width: 0; }
     body.team header { flex-direction: column; align-items: flex-start; }
     body.team h1 img { height: 52px; margin: -8px 0 -8px -4px; }
     .grid { grid-template-columns: 1fr; }
@@ -130,12 +138,21 @@
   <h2 id="team-title" hidden></h2>
   <p id="status" role="status" aria-live="polite">Loading photos…</p>
   <div id="actions"></div>
+  <div id="filters" hidden>
+    <select id="match" aria-label="Match"></select>
+    <select id="camera" aria-label="Camera"></select>
+    <select id="sort" aria-label="Order">
+      <option value="">Clearest first</option>
+      <option value="time">In the order taken</option>
+    </select>
+  </div>
   <div id="results"></div>
 </main>
 <footer>
   <!-- Credit line and license wording: to be replaced with FIN's approved text (v1.1). -->
-  <p>Team numbers are read automatically from robots, shirts, signs and banners, so a photo can be missed or
-     matched to the wrong team. Photos open on Flickr. To reuse one, ask its owner there.</p>
+  <p>SPOT Seek uses AI to read team numbers, and it makes mistakes. A photo can be missing or show the wrong
+     team. Matches are estimated from the time each photo was taken, so those can be wrong too. Photos open on
+     Flickr. To reuse one, ask its owner there.</p>
   <p id="updated"></p>
   <p class="powered">Powered By <picture>
     <source srcset="spot-white.svg" media="(prefers-color-scheme: dark)">
@@ -157,13 +174,15 @@ async function load() {
     new Date(index.generated).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) + ".";
 }
 
-// [[thumb, page, eventIdx, score0to100, weight, box], ...] for one team.
+// [[thumb, page, eventIdx, score0to100, weight, box, [order, camera, match]], ...] for one team.
+// order: place in the order the photos were taken. camera, match: places in index.cameras and
+// index.matches, or null.
 // Weight 2: number on a robot, shirt, pit sign or banner. Weight 1: only on an LED driver-station sign.
 // box: [x0, y0, x1, y1] around the number, with the photo's long side at index.side pixels.
 async function photosFor(team) {
   if (!index.split) {
     const list = index.teams[team] || [];
-    return list.map(([i, s, w, box]) => index.photos[i].concat([s, w || 2, box]));
+    return list.map(([i, s, w, box]) => [...index.photos[i].slice(0, 3), s, w || 2, box, index.photos[i][3]]);
   }
   if (!index.teams[team]) return [];
   const r = await fetch("teams/" + team + ".json");
@@ -213,37 +232,119 @@ function fillEvents() {
 // A link to a team's page that keeps the chosen event.
 function teamUrl(team) {
   const q = new URLSearchParams({ team });
-  if ($("event").value) q.set("event", $("event").value);
-  return "?" + q;
+  for (const id of ["event", "match", "camera", "sort"]) if ($(id).value) q.set(id, $(id).value);
+  if (!team) q.delete("team");
+  return q.size ? "?" + q : "./";
+}
+
+// Every photo in the index once, with all the teams read in it, for browsing without a team.
+// Not available when the index is split into one file per team.
+function allPhotos() {
+  const byPhoto = new Map();
+  for (const [team, list] of Object.entries(index.teams)) {
+    for (const [i, s, w, box] of list) {
+      if (s < 100 * index.show) continue;
+      if (!byPhoto.has(i)) byPhoto.set(i, { teams: [], row: [...index.photos[i].slice(0, 3), 0, 0, null, index.photos[i][3]] });
+      const e = byPhoto.get(i);
+      e.teams.push({ team, box });
+      if (s > e.row[3]) { e.row[3] = s; e.row[4] = w; }
+    }
+  }
+  return [...byPhoto.values()].map((e) => Object.assign(e.row, { teams: e.teams }));
+}
+
+// "in": during any match, "out": the rest, or a match key.
+function inMatch(p, value) {
+  const m = p[6][2];
+  return !value || (value === "in" ? m !== null : value === "out" ? m === null : m !== null && index.matches[m][0] === value);
+}
+const fromCamera = (p, value) => !value || index.cameras[p[6][1]] === value;
+
+// Fill the match and camera menus with what these photos have. Each menu counts photos that pass
+// the other one, and keeps its current choice even when that leaves nothing.
+function fillFilters(rows) {
+  const match = $("match").value, camera = $("camera").value;
+  const option = (value, label, n) => el("option", { value }, n === undefined ? label : label + " (" + n + ")");
+  const tally = (list, key) => { const t = new Map(); for (const p of list) t.set(key(p), (t.get(key(p)) || 0) + 1); return t; };
+
+  const perMatch = tally(rows.filter((p) => fromCamera(p, camera)), (p) => p[6][2]);
+  const all = [...perMatch.values()].reduce((a, b) => a + b, 0), out = perMatch.get(null) || 0;
+  $("match").replaceChildren(option("", "All moments"), option("in", "During a match", all - out), option("out", "Other photos", out));
+  const groups = new Map();
+  index.matches.forEach(([key, ev, label], i) => {
+    if (!perMatch.has(i) && key !== match) return;
+    if (!groups.has(ev)) groups.set(ev, el("optgroup", { label: eventName(index.events[ev]) }));
+    groups.get(ev).append(option(key, label, perMatch.get(i) || 0));
+  });
+  $("match").append(...[...groups.keys()].sort((a, b) => b - a).map((ev) => groups.get(ev)));
+
+  const perCamera = tally(rows.filter((p) => inMatch(p, match)), (p) => index.cameras[p[6][1]]);
+  $("camera").replaceChildren(option("", "All cameras"), ...index.cameras.filter((c) => perCamera.has(c) || c === camera)
+    .sort().map((c) => option(c, c, perCamera.get(c) || 0)));
+  $("match").value = match;
+  $("camera").value = camera;
+  for (const id of ["match", "camera"]) $(id).classList.toggle("on", !!$(id).value);
+  $("filters").hidden = !rows.length;
+}
+
+function arrange(list) {
+  return list.sort($("sort").value === "time" ? (a, b) => a[6][0] - b[6][0] :
+    // Strongest evidence first, then most certain.
+    (a, b) => (b[4] || 2) - (a[4] || 2) || b[3] - a[3]);
+}
+
+// One section per event, newest first. each(photo, loadNow) draws one photo.
+function sections(rows, each) {
+  const byEvent = new Map();
+  for (const p of rows) {
+    if (!byEvent.has(p[2])) byEvent.set(p[2], []);
+    byEvent.get(p[2]).push(p);
+  }
+  const order = [...byEvent.keys()].sort((a, b) =>
+    String(index.events[b].start || "").localeCompare(String(index.events[a].start || "")));
+  let placed = 0;  // the first screenful loads at once, the rest as you scroll
+  for (const ei of order) {
+    const list = arrange(byEvent.get(ei));
+    const head = el("h3", {}, eventName(index.events[ei]));
+    if (byEvent.size > 1) head.append(" ", el("span", {}, count(list.length, "photo")));
+    $("results").append(el("section", {}, head, el("div", { class: "grid" }, ...list.map((p) => each(p, placed++ < 12)))));
+  }
+  return byEvent.size;
 }
 
 // One photo. The crop is moved to keep the number in view, and the finder is placed around it.
-function photo([thumb, page, , score, , box], team, href, now) {
+// boxes: where the numbers are; the first one steers the crop.
+function photo([thumb, page, , score], team, boxes, href, now) {
   const img = el("img", { alt: "Photo showing team " + team, loading: now ? "eager" : "lazy",
                           referrerpolicy: "no-referrer" });  // Drive refuses thumbnails sent with a referrer
   const a = el("a", href ? { class: "photo", href } :
     { class: "photo", href: page, target: "_blank", rel: "noopener", title: "Open on Flickr" }, img);
   if (score < 100 * index.show) a.append(el("span", { class: "tag" }, "Less certain"));
-  if (box) {
-    const finder = el("span", { class: "finder" });
+  boxes = boxes.filter(Boolean);
+  if (boxes.length) {
+    const finders = boxes.map(() => el("span", { class: "finder" }));
     const place = () => {
       const w = img.naturalWidth, h = img.naturalHeight, W = a.clientWidth, H = a.clientHeight;
       if (!w || !W) return;
       const toThumb = Math.max(w, h) / index.side, s = Math.max(W / w, H / h);
-      const [x0, y0, x1, y1] = box.map((v) => v * toThumb * s);
+      const at = boxes.map((box) => box.map((v) => v * toThumb * s));
+      let [x0, y0, x1, y1] = at[0];
       // How far the photo sticks out of its frame, and the shift that centers the number.
       const shift = (over, mid, size) => Math.min(Math.max(mid - size / 2, 0), Math.max(over, 0));
       const dx = shift(w * s - W, (x0 + x1) / 2, W), dy = shift(h * s - H, (y0 + y1) / 2, H);
       img.style.objectPosition = -dx + "px " + -dy + "px";
-      const bw = Math.max(x1 - x0 + 14, 30), bh = Math.max(y1 - y0 + 12, 24);
-      const left = Math.max(3, (x0 + x1) / 2 - dx - bw / 2), top = Math.max(3, (y0 + y1) / 2 - dy - bh / 2);
-      Object.assign(finder.style, { left: left + "px", top: top + "px",
-        width: Math.min(bw, W - 3 - left) + "px", height: Math.min(bh, H - 3 - top) + "px" });
+      finders.forEach((finder, i) => {
+        [x0, y0, x1, y1] = at[i];
+        const bw = Math.max(x1 - x0 + 14, 30), bh = Math.max(y1 - y0 + 12, 24);
+        const left = Math.max(3, (x0 + x1) / 2 - dx - bw / 2), top = Math.max(3, (y0 + y1) / 2 - dy - bh / 2);
+        Object.assign(finder.style, { left: left + "px", top: top + "px",
+          width: Math.min(bw, W - 3 - left) + "px", height: Math.min(bh, H - 3 - top) + "px" });
+      });
     };
     img.addEventListener("load", place);
     sizes.observe(a);
     a.place = place;
-    a.append(finder);
+    a.append(...finders);
   }
   img.src = thumb;
   return a;
@@ -255,6 +356,7 @@ function clear() {
   $("results").replaceChildren();
   $("actions").replaceChildren();
   $("team-title").hidden = true;
+  $("team-title").className = "";
   $("status").textContent = "";
 }
 
@@ -264,12 +366,44 @@ function action(label, run) {
   $("actions").append(b);
 }
 
+// Photos from one match or one camera, whatever the team.
+function browse() {
+  shown++;
+  clear();
+  document.body.classList.add("team");
+  const filter = $("event").value, match = $("match").value, camera = $("camera").value;
+  const here = allPhotos().filter((p) => inFilter(index.events[p[2]], filter));
+  fillFilters(here);
+  const rows = here.filter((p) => inMatch(p, match) && fromCamera(p, camera));
+  const m = index.matches.find(([key]) => key === match);
+  const moment = m ? m[2] : match === "in" ? "During a match" : match === "out" ? "Other photos" : "";
+  const title = moment && camera ? moment + ", " + camera : moment || camera || "All photos";
+  $("team-title").replaceChildren(title);
+  $("team-title").className = "words";
+  $("team-title").hidden = false;
+  document.title = title + " photos | SPOT Seek";
+  $("status").textContent = rows.length ? count(rows.length, "photo") : "No photos fit these filters.";
+  if (!rows.length) action("Clear filters", clearFilters);
+  sections(rows, (p, now) => {
+    const teams = p.teams.map((t) => t.team);
+    return el("div", { class: "shot" }, photo(p, teams.join(", "), p.teams.map((t) => t.box), "", now),
+      el("p", {}, ...p.teams.map(({ team }) => el("a", { href: "?" + new URLSearchParams({ team }), title: nameOf(team) }, team))));
+  });
+}
+
+function clearFilters() {
+  $("match").value = $("camera").value = "";
+  go(true);
+}
+
 // Home: a few recent photos, then every team in the index (or in the chosen event).
 function home() {
   shown++;
   clear();
   document.body.classList.remove("team");
   document.title = "SPOT Seek: find your team's event photos";
+  if (index.split) $("filters").hidden = true;
+  else fillFilters(allPhotos().filter((p) => inFilter(index.events[p[2]], $("event").value)));
   const out = $("results"), filter = $("event").value;
   // Newest event first in the file; show only the newest one that fits the filter.
   const all = (index.recent || []).filter((p) => inFilter(index.events[p[2]], filter));
@@ -277,8 +411,8 @@ function home() {
   if (recent.length) {
     const grid = el("div", { class: "grid recent" });
     for (const p of recent) {
-      const team = String(p[6]);
-      grid.append(el("div", {}, photo(p, team, teamUrl(team), true), el("p", {}, el("b", {}, team), " " + nameOf(team))));
+      const team = String(p[7]);
+      grid.append(el("div", {}, photo(p, team, [p[5]], teamUrl(team), true), el("p", {}, el("b", {}, team), " " + nameOf(team))));
     }
     out.append(el("section", {}, el("h3", {}, "From " + eventName(index.events[recent[0][2]])), grid));
   }
@@ -314,23 +448,23 @@ async function show(team, push) {
   document.title = "Team " + team + (name ? " " + name : "") + " photos | SPOT Seek";
 
   const cut = 100 * (maybes ? index.maybe : index.show);
+  const match = $("match").value, camera = $("camera").value;
   const sure = everywhere.filter((p) => p[3] >= cut);
-  const here = (p) => inFilter(index.events[p[2]], filter);
-  const rows = sure.filter(here);
-  const hidden = everywhere.filter(here).length - rows.length;
+  const fits = (p) => inFilter(index.events[p[2]], filter) && inMatch(p, match) && fromCamera(p, camera);
+  fillFilters(sure.filter((p) => inFilter(index.events[p[2]], filter)));
+  const rows = sure.filter(fits);
+  const hidden = everywhere.filter(fits).length - rows.length;
   const elsewhere = sure.length - rows.length;
-  const where = filter ? " from " + $("event").selectedOptions[0].textContent : "";
+  const events = sections(rows, (p, now) => photo(p, team, [p[5]], "", now));
 
-  // Group by event, newest event first.
-  const byEvent = new Map();
-  for (const p of rows) {
-    if (!byEvent.has(p[2])) byEvent.set(p[2], []);
-    byEvent.get(p[2]).push(p);
-  }
   if (rows.length) {
-    $("status").textContent = count(rows.length, "photo") + (byEvent.size > 1 ? " from " + byEvent.size + " events" : "");
+    $("status").textContent = count(rows.length, "photo") + (events > 1 ? " from " + events + " events" : "");
+  } else if (match || camera) {
+    $("status").textContent = "No photos of team " + team + " fit these filters.";
+    $("filters").hidden = false;
+    action("Clear filters", clearFilters);
   } else {
-    $("status").textContent = "No photos of team " + team + where + " yet.";
+    $("status").textContent = "No photos of team " + team + (filter ? " from " + $("event").selectedOptions[0].textContent : "") + " yet.";
     if (elsewhere) action("See " + count(elsewhere, "photo") + " from other events",
       () => { $("event").value = ""; show(team, true); });
     else if (!hidden) action("See all teams with photos", () => { $("team").value = ""; history.pushState(null, "", "./"); fromUrl(); });
@@ -339,17 +473,14 @@ async function show(team, push) {
     () => { maybes = true; show(team, false); });
   else if (rows.some((p) => p[3] < 100 * index.show)) action("Hide less certain matches",
     () => { maybes = false; show(team, false); });
+}
 
-  const order = [...byEvent.keys()].sort((a, b) =>
-    String(index.events[b].start || "").localeCompare(String(index.events[a].start || "")));
-  let placed = 0;  // the first screenful loads at once, the rest as you scroll
-  for (const ei of order) {
-    // Strongest evidence first, then most certain.
-    const list = byEvent.get(ei).sort((a, b) => (b[4] || 2) - (a[4] || 2) || b[3] - a[3]);
-    const head = el("h3", {}, eventName(index.events[ei]));
-    if (byEvent.size > 1) head.append(" ", el("span", {}, count(list.length, "photo")));
-    $("results").append(el("section", {}, head, el("div", { class: "grid" }, ...list.map((p) => photo(p, team, "", placed++ < 12)))));
-  }
+// Draw what the search box and filters say. push: make it a step for the Back button.
+function go(push) {
+  const team = $("team").value.trim();
+  if (team) return show(team, push);
+  if (push) history.pushState(null, "", teamUrl(""));
+  if (!index.split && ($("match").value || $("camera").value || $("sort").value)) browse(); else home();
 }
 
 function fromUrl() {
@@ -359,11 +490,27 @@ function fromUrl() {
   $("team").value = t;
   $("event").value = q.get("event") || "";
   if ($("event").selectedIndex < 0) $("event").value = "";  // an event no longer in the index
-  if (t) show(t, false); else home();
+  // The menus are filled for each page, so start with just the values the link asks for.
+  const match = q.get("match") || "", camera = q.get("camera") || "";
+  const known = ["", "in", "out"].includes(match) || index.matches.some(([key]) => key === match);
+  $("match").replaceChildren(el("option", { value: known ? match : "" }, ""));
+  $("camera").replaceChildren(el("option", { value: index.cameras.includes(camera) ? camera : "" }, ""));
+  $("sort").value = q.get("sort") === "time" ? "time" : "";
+  go(false);
 }
 
-$("f").addEventListener("submit", (e) => { e.preventDefault(); show($("team").value.trim(), true); });
-$("event").addEventListener("change", () => { const t = $("team").value.trim(); if (t) show(t, true); else home(); });
+$("f").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const team = $("team").value.trim();
+  // A new team starts with all its photos, not the last one's filters.
+  if (team !== new URLSearchParams(location.search).get("team")) $("match").value = $("camera").value = "";
+  go(true);
+});
+for (const id of ["match", "camera", "sort"]) $(id).addEventListener("change", () => go(true));
+$("event").addEventListener("change", () => {
+  $("match").value = "";  // a match belongs to one event
+  go(true);
+});
 window.addEventListener("popstate", fromUrl);
 
 load().then(() => { fillEvents(); fromUrl(); }).catch((err) => {
