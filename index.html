@@ -63,6 +63,8 @@
   .menu { position: relative; }
   .menu summary { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; cursor: pointer; list-style: none;
                   border: 1px solid var(--field); border-radius: 6px; background: var(--bg); user-select: none; -webkit-user-select: none; }
+  form .menu { min-width: 230px; }
+  form .menu summary { height: 48px; }
   .menu summary::-webkit-details-marker { display: none; }
   .menu summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .menu summary::after { content: ""; flex: none; width: 7px; height: 7px; margin: -4px 2px 0 auto; border: solid currentColor;
@@ -77,6 +79,7 @@
   .menu input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
   .menu i { margin-left: auto; font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
   .menu .list p { margin: 8px 0 2px; padding: 8px 14px 0; border-top: 1px solid var(--line); font-weight: 650; }
+  .menu .list p:first-child { margin-top: 0; border-top: 0; padding-top: 6px; }
   .menu .clear { position: sticky; bottom: -6px; margin: 6px 0 -6px; padding: 4px 14px 8px; background: var(--bg); border-top: 1px solid var(--line); }
   .shot .by { color: var(--muted); }
   #team-title.words { font-size: clamp(2rem, 5vw, 3.25rem); font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; }
@@ -106,10 +109,6 @@
   @media (hover: none) { .finder { opacity: 1; transform: none; } }  /* touch: nothing to hover, so always show it */
   @media (prefers-reduced-motion: reduce) { .finder { transition: none; transform: none; } }
 
-  .recent.grid { grid-template-columns: repeat(4, 1fr); }
-  .recent a { text-decoration: none; }
-  .recent p { margin: 6px 0 8px; }
-  .recent p b { font-variant-numeric: tabular-nums; }
   .teams { list-style: none; margin: 0; padding: 0; display: grid; gap: 0 24px;
            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
   .teams a { display: grid; grid-template-columns: 4.6rem 1fr auto; gap: 8px; align-items: baseline; min-height: 44px;
@@ -117,7 +116,7 @@
   .teams b { font-size: 1.375rem; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.3; }
   .teams span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .teams i { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .teams a:hover b, .recent a:hover + p b { text-decoration: underline; text-decoration-color: var(--accent);
+  .teams a:hover b { text-decoration: underline; text-decoration-color: var(--accent);
              text-decoration-thickness: 3px; text-underline-offset: 4px; }
 
   footer { color: var(--muted); font-size: .875rem; padding-top: 48px; padding-bottom: 40px; }
@@ -130,13 +129,12 @@
     h1 img { height: 72px; margin: -12px 0 -12px -6px; }
     form { width: 100%; }
     input[type=search] { flex: 1 1 0; width: auto; min-width: 0; }
-    form select { flex-basis: 100%; }
+    form .menu { flex-basis: 100%; }
     #filters select, #filters .menu { flex: 1 1 40%; min-width: 0; }
     #camera .list { left: auto; right: 0; }
     body.team header { flex-direction: column; align-items: flex-start; }
     body.team h1 img { height: 52px; margin: -8px 0 -8px -4px; }
     .grid { grid-template-columns: 1fr; }
-    .recent.grid { grid-template-columns: 1fr 1fr; }
   }
 </style>
 </head>
@@ -151,7 +149,7 @@
     <input id="team" type="search" inputmode="numeric" pattern="[0-9]*" maxlength="5"
            placeholder="3494" aria-label="Team number" autocomplete="off">
     <button type="submit">Find photos</button>
-    <select id="event" aria-label="Season or event" hidden></select>
+    <details id="event" class="menu" hidden><summary><span></span></summary><div class="list"></div></details>
   </form>
 </header>
 <main>
@@ -185,7 +183,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 let index = null;
-const picked = { match: new Set(), camera: new Set() };  // empty: everything
+const picked = { event: new Set(), match: new Set(), camera: new Set() };  // empty: everything
 let maybes = false;  // also show less certain matches
 let shown = 0;  // counts searches, so a slow one can't overwrite a newer one
 
@@ -228,35 +226,45 @@ function eventName(ev) {
   return ev.year && !String(ev.name).includes(ev.year) ? ev.name + " " + ev.year : ev.name;
 }
 
-// The filter's value is "" (everything), a season ("2026") or an event key ("2026inbbb").
-function inFilter(ev, value) {
-  return !value || ev.key === value || String(ev.year) === value;
+const inEvents = (ei) => !picked.event.size || picked.event.has(index.events[ei].key);
+
+// {season: its events, newest first}, newest season first.
+function seasons() {
+  const out = new Map();
+  for (const ev of [...index.events].sort((a, b) => b.year - a.year || String(b.start || "").localeCompare(String(a.start || "")))) {
+    if (!out.has(String(ev.year))) out.set(String(ev.year), []);
+    out.get(String(ev.year)).push(ev.key);
+  }
+  return out;
+}
+const wholeSeason = (keys) => keys.length > 1 && keys.every((k) => picked.event.has(k));
+
+// The event picks, with a fully picked season as just its year, so a link to a season also covers
+// events added to it later.
+function eventPicks() {
+  const out = [];
+  for (const [year, keys] of seasons()) out.push(...(wholeSeason(keys) ? [year] : keys.filter((k) => picked.event.has(k))));
+  return out;
 }
 
-// One menu: each season, with its events under it, newest first.
+// One menu: each season, with its events under it.
 function fillEvents() {
-  const seasons = new Map();
-  for (const ev of index.events) {
-    if (!seasons.has(ev.year)) seasons.set(ev.year, []);
-    seasons.get(ev.year).push(ev);
+  const items = [];
+  for (const [year, keys] of seasons()) {
+    items.push(el("p", {}, year + " season"));
+    if (keys.length > 1) items.push(menuItem("event", year, wholeSeason(keys)));
+    items.push(...keys.map((k) => menuItem("event", k, picked.event.has(k))));
   }
-  const sel = $("event");
-  sel.replaceChildren(el("option", { value: "" }, "All events"));
-  for (const year of [...seasons.keys()].sort((a, b) => b - a)) {
-    const evs = seasons.get(year).sort((a, b) => String(b.start || "").localeCompare(String(a.start || "")));
-    const group = el("optgroup", { label: year + " season" });
-    if (evs.length > 1) group.append(el("option", { value: year }, "All " + year + " events"));
-    for (const ev of evs) group.append(el("option", { value: ev.key }, eventName(ev)));
-    sel.append(group);
-  }
-  sel.hidden = index.events.length < 2;
+  fillMenu("event", "All events", items);
+  $("event").hidden = index.events.length < 2;
 }
 
 // A link to a team's page that keeps the chosen event.
 function teamUrl(team) {
   const q = new URLSearchParams({ team });
-  for (const id of ["event", "sort"]) if ($(id).value) q.set(id, $(id).value);
+  for (const v of eventPicks()) q.append("event", v);
   for (const id of ["match", "camera"]) for (const v of picked[id]) q.append(id, v);
+  if ($("sort").value) q.set("sort", $("sort").value);
   if (!team) q.delete("team");
   return q.size ? "?" + q : "./";
 }
@@ -287,6 +295,10 @@ const fromCamera = (p) => !picked.camera.size || picked.camera.has(cameraOf(p));
 
 function pickName(id, value) {
   if (id === "camera") return value;
+  if (id === "event") {
+    const ev = index.events.find((e) => e.key === value);
+    return ev ? eventName(ev) : "All " + value + " events";
+  }
   if (value === "in") return "During a match";
   if (value === "out") return "Other photos";
   return index.matches.find(([key]) => key === value)[2];
@@ -294,21 +306,24 @@ function pickName(id, value) {
 
 // "Qualification 14", or "Qualification 14 and Qualification 15". Past `most` picks, just a count.
 function pickNames(id, most) {
-  const names = [...picked[id]].map((v) => pickName(id, v));
+  const names = (id === "event" ? eventPicks() : [...picked[id]]).map((v) => pickName(id, v));
   if (names.length <= most) return names.join(" and ");
+  if (id === "event") return picked.event.size + " events";
   const whole = picked[id].has("in") || picked[id].has("out");  // not a single match
   return names.length + (id === "camera" ? " cameras" : whole ? " choices" : " matches");
+}
+
+function menuItem(id, value, checked, n) {
+  const box = el("input", { type: "checkbox", value });
+  box.checked = checked;
+  return el("label", {}, box, el("span", {}, pickName(id, value)), ...(n === undefined ? [] : [el("i", {}, String(n))]));
 }
 
 // Fill the match and camera menus with what these photos have. Each menu counts photos that pass
 // the other one, and keeps its picks even when that leaves nothing.
 function fillFilters(rows) {
   const tally = (list, key) => { const t = new Map(); for (const p of list) t.set(key(p), (t.get(key(p)) || 0) + 1); return t; };
-  const item = (id, value, n) => {
-    const box = el("input", { type: "checkbox", value });
-    box.checked = picked[id].has(value);
-    return el("label", {}, box, el("span", {}, pickName(id, value)), el("i", {}, String(n || 0)));
-  };
+  const item = (id, value, n) => menuItem(id, value, picked[id].has(value), n || 0);
 
   const perMatch = tally(rows.filter(fromCamera), (p) => p[6][2]);
   const all = [...perMatch.values()].reduce((a, b) => a + b, 0), out = perMatch.get(null) || 0;
@@ -333,7 +348,7 @@ function fillMenu(id, everything, items) {
   const focus = list.contains(document.activeElement) ? document.activeElement.value : null;
   const label = pickNames(id, 1) || everything;
   menu.querySelector("summary span").textContent = label;
-  menu.querySelector("summary").setAttribute("aria-label", (id === "match" ? "Matches: " : "Cameras: ") + label);
+  menu.querySelector("summary").setAttribute("aria-label", { event: "Events: ", match: "Matches: ", camera: "Cameras: " }[id] + label);
   menu.classList.toggle("on", picked[id].size > 0);
   list.replaceChildren(...items);
   if (picked[id].size) {
@@ -372,11 +387,10 @@ function sections(rows, each) {
 
 // One photo. The crop is moved to keep the number in view, and the finder is placed around it.
 // boxes: where the numbers are; the first one steers the crop.
-function photo([thumb, page, , score], team, boxes, href, now) {
+function photo([thumb, page, , score], team, boxes, now) {
   const img = el("img", { alt: "Photo showing team " + team, loading: now ? "eager" : "lazy",
                           referrerpolicy: "no-referrer" });  // Drive refuses thumbnails sent with a referrer
-  const a = el("a", href ? { class: "photo", href } :
-    { class: "photo", href: page, target: "_blank", rel: "noopener", title: "Open on Flickr" }, img);
+  const a = el("a", { class: "photo", href: page, target: "_blank", rel: "noopener", title: "Open on Flickr" }, img);
   if (score < 100 * index.show) a.append(el("span", { class: "tag" }, "Less certain"));
   boxes = boxes.filter(Boolean);
   if (boxes.length) {
@@ -429,8 +443,7 @@ function browse() {
   shown++;
   clear();
   document.body.classList.add("team");
-  const filter = $("event").value;
-  const here = allPhotos().filter((p) => inFilter(index.events[p[2]], filter));
+  const here = allPhotos().filter((p) => inEvents(p[2]));
   fillFilters(here);
   const rows = here.filter((p) => inMatch(p) && fromCamera(p));
   const title = [pickNames("match", 2), pickNames("camera", 2)].filter(Boolean).join(", ") || "All photos";
@@ -442,7 +455,7 @@ function browse() {
   if (!rows.length) action("Clear filters", clearFilters);
   sections(rows, (p, now) => {
     const teams = p.teams.map((t) => t.team);
-    return el("div", { class: "shot" }, photo(p, teams.join(", "), p.teams.map((t) => t.box), "", now),
+    return el("div", { class: "shot" }, photo(p, teams.join(", "), p.teams.map((t) => t.box), now),
       el("p", {}, ...p.teams.map(({ team }) => el("a", { href: "?" + new URLSearchParams({ team }), title: nameOf(team) }, team)), ...madeBy(p)));
   });
 }
@@ -456,28 +469,17 @@ function clearFilters() {
   go("push");
 }
 
-// Home: a few recent photos, then every team in the index (or in the chosen event).
+// Home: every team in the index (or in the chosen events).
 function home() {
   shown++;
   clear();
   document.body.classList.remove("team");
   document.title = "SPOT Seek: find your team's event photos";
   if (index.split) $("filters").hidden = true;
-  else fillFilters(allPhotos().filter((p) => inFilter(index.events[p[2]], $("event").value)));
-  const out = $("results"), filter = $("event").value;
-  // Newest event first in the file; show only the newest one that fits the filter.
-  const all = (index.recent || []).filter((p) => inFilter(index.events[p[2]], filter));
-  const recent = all.filter((p) => p[2] === all[0][2]);
-  if (recent.length) {
-    const grid = el("div", { class: "grid recent" });
-    for (const p of recent) {
-      const team = String(p[7]);
-      grid.append(el("div", {}, photo(p, team, [p[5]], teamUrl(team), true), el("p", {}, el("b", {}, team), " " + nameOf(team))));
-    }
-    out.append(el("section", {}, el("h3", {}, "From " + eventName(index.events[recent[0][2]])), grid));
-  }
+  else fillFilters(allPhotos().filter((p) => inEvents(p[2])));
+  const out = $("results");
   const list = el("ul", { class: "teams" });
-  const total = (per) => Object.entries(per).reduce((n, [ei, c]) => n + (inFilter(index.events[ei], filter) ? c : 0), 0);
+  const total = (per) => Object.entries(per).reduce((n, [ei, c]) => n + (inEvents(ei) ? c : 0), 0);
   const teams = Object.entries(index.counts || {}).map(([t, per]) => [t, total(per)]).filter(([, n]) => n)
     .sort((a, b) => a[0] - b[0]);
   for (const [t, n] of teams)
@@ -498,20 +500,20 @@ async function show(team, step) {
   if (mine !== shown) return;
   clear();
   document.body.classList.add("team");
-  const name = nameOf(team), filter = $("event").value;
+  const name = nameOf(team);
   $("team-title").replaceChildren(el("b", {}, team), el("span", {}, name));
   $("team-title").hidden = false;
   document.title = "Team " + team + (name ? " " + name : "") + " photos | SPOT Seek";
 
   const cut = 100 * (maybes ? index.maybe : index.show);
   const sure = everywhere.filter((p) => p[3] >= cut);
-  const fits = (p) => inFilter(index.events[p[2]], filter) && inMatch(p) && fromCamera(p);
-  fillFilters(sure.filter((p) => inFilter(index.events[p[2]], filter)));
+  const fits = (p) => inEvents(p[2]) && inMatch(p) && fromCamera(p);
+  fillFilters(sure.filter((p) => inEvents(p[2])));
   const rows = sure.filter(fits);
   const hidden = everywhere.filter(fits).length - rows.length;
   const elsewhere = sure.length - rows.length;
   const events = sections(rows, (p, now) => {
-    const shot = photo(p, team, [p[5]], "", now), by = madeBy(p);
+    const shot = photo(p, team, [p[5]], now), by = madeBy(p);
     return by.length ? el("div", { class: "shot" }, shot, el("p", {}, ...by)) : shot;
   });
 
@@ -522,9 +524,9 @@ async function show(team, step) {
     $("filters").hidden = false;
     action("Clear filters", clearFilters);
   } else {
-    $("status").textContent = "No photos of team " + team + (filter ? " from " + $("event").selectedOptions[0].textContent : "") + " yet.";
+    $("status").textContent = "No photos of team " + team + (picked.event.size ? " from " + pickNames("event", 2).replace(/^All/, "all") : "") + " yet.";
     if (elsewhere) action("See " + count(elsewhere, "photo") + " from other events",
-      () => { $("event").value = ""; show(team, "push"); });
+      () => { picked.event.clear(); go("push"); });
     else if (!hidden) action("See all teams with photos", () => { $("team").value = ""; history.pushState(null, "", "./"); fromUrl(); });
   }
   if (hidden) action("Show " + count(hidden, "less certain match", "less certain matches"),
@@ -542,6 +544,7 @@ function setUrl(team, step) {
 
 // Draw what the search box and filters say.
 function go(step) {
+  fillEvents();
   const team = $("team").value.trim();
   if (team) return show(team, step);
   if (step) setUrl("", step);
@@ -553,8 +556,9 @@ function fromUrl() {
   const t = q.get("team") || "";
   maybes = false;
   $("team").value = t;
-  $("event").value = q.get("event") || "";
-  if ($("event").selectedIndex < 0) $("event").value = "";  // an event no longer in the index
+  // A link can name a season ("2026") or an event key. Events no longer in the index are dropped.
+  const bySeason = seasons(), keys = index.events.map((ev) => ev.key);
+  picked.event = new Set(q.getAll("event").flatMap((v) => bySeason.get(v) || (keys.includes(v) ? [v] : [])));
   const known = { match: ["in", "out", ...index.matches.map(([key]) => key)], camera: index.cameras };
   for (const id of ["match", "camera"]) picked[id] = new Set(q.getAll(id).filter((v) => known[id].includes(v)));
   $("sort").value = q.get("sort") === "time" ? "time" : "";
@@ -569,18 +573,16 @@ $("f").addEventListener("submit", (e) => {
   go("push");
 });
 $("sort").addEventListener("change", () => go("push"));
-$("event").addEventListener("change", () => {
-  picked.match.clear();  // a match belongs to one event
-  go("push");
-});
-
-for (const id of ["match", "camera"]) {
+for (const id of ["event", "match", "camera"]) {
   const menu = $(id);
   let stepped = false;  // everything picked while the menu is open is one step for the Back button
   menu.addEventListener("toggle", () => { stepped = false; });
   menu.addEventListener("change", (e) => {
     const { value, checked } = e.target, picks = picked[id];
-    if (checked) {
+    if (id === "event") {
+      for (const k of seasons().get(value) || [value]) checked ? picks.add(k) : picks.delete(k);
+      keepMatches();
+    } else if (checked) {
       // "During a match" already covers every single match, so the two replace each other.
       if (value === "in") { for (const v of [...picks]) if (v !== "out") picks.delete(v); }
       else if (id === "match" && value !== "out") picks.delete("in");
@@ -591,6 +593,10 @@ for (const id of ["match", "camera"]) {
       window.scrollBy(0, menu.getBoundingClientRect().top - before));  // keep the open menu under the pointer
     stepped = true;
   });
+}
+// A match belongs to one event, so it goes when its event does.
+function keepMatches() {
+  for (const [key, ei] of index.matches) if (!inEvents(ei)) picked.match.delete(key);
 }
 document.addEventListener("pointerdown", (e) => {
   for (const m of document.querySelectorAll(".menu[open]")) if (!m.contains(e.target)) m.open = false;
@@ -607,7 +613,7 @@ window.addEventListener("popstate", () => {
   fromUrl();
 });
 
-load().then(() => { fillEvents(); fromUrl(); }).catch((err) => {
+load().then(fromUrl).catch((err) => {
   $("status").textContent = "The photo list didn't load. Check your connection, then reload the page.";
   console.error(err);
 });
