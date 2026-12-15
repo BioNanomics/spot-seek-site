@@ -32,6 +32,13 @@
   h1 a { display: inline-block; }
   /* The logo file has empty space around the letters; pull it in line with the text. */
   h1 img { height: 92px; width: auto; margin: -15px 0 -15px -8px; display: block; }
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; }
+  .top h1 { margin: 0; }
+  #program { display: flex; padding: 3px; border: 1px solid var(--field); border-radius: 6px; }
+  #program a { display: grid; place-items: center; min-width: 56px; height: 38px; padding: 0 12px; border-radius: 4px;
+               font-weight: 650; text-decoration: none; }
+  #program a[aria-current] { background: var(--fg); color: var(--bg); }
+  #program a:not([aria-current]):hover { background: var(--card); }
   .lede { font-size: 1.125rem; color: var(--muted); margin: 18px 0 20px; }
   form { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
   input[type=search], select, button { font: inherit; height: 48px; border-radius: 6px; }
@@ -145,10 +152,13 @@
 </head>
 <body>
 <header>
+  <div class="top">
   <h1><a href="./" aria-label="SPOT Seek home"><picture>
     <source srcset="logo-white.svg" media="(prefers-color-scheme: dark)">
     <img src="logo.svg" alt="SPOT Seek" width="727" height="204">
   </picture></a></h1>
+  <nav id="program" aria-label="Program"><a href="./" title="FIRST Robotics Competition">FRC</a><a href="?program=ftc" title="FIRST Tech Challenge">FTC</a></nav>
+  </div>
   <p class="lede">Find your team in FIRST Indiana Robotics event photos.</p>
   <form id="f" role="search">
     <input id="team" type="search" inputmode="numeric" maxlength="80"
@@ -189,12 +199,16 @@
 const $ = (id) => document.getElementById(id);
 let index = null;
 const picked = { event: new Set(), match: new Set(), camera: new Set() };  // empty: everything
+// FRC and FTC have separate data, since the same number can be a different team in each.
+const program = new URLSearchParams(location.search).get("program") === "ftc" ? "ftc" : "frc";
+const data = program === "ftc" ? "ftc/" : "";
+const homeUrl = program === "ftc" ? "?program=ftc" : "./";
 let maybes = false;  // also show less certain matches
 let either = false;  // several teams: photos with any of them, not only photos with all of them
 let shown = 0;  // counts searches, so a slow one can't overwrite a newer one
 
 async function load() {
-  const r = await fetch("seek.json", { cache: "no-cache" });
+  const r = await fetch(data + "seek.json", { cache: "no-cache" });
   if (!r.ok) throw new Error("seek.json " + r.status);
   index = await r.json();
   if (index.generated) $("updated").textContent = "Photos updated " +
@@ -212,7 +226,7 @@ async function photosFor(team) {
     return list.map(([i, s, w, box]) => [...index.photos[i].slice(0, 3), s, w || 2, box, index.photos[i][3]]);
   }
   if (!index.teams[team]) return [];
-  const r = await fetch("teams/" + team + ".json");
+  const r = await fetch(data + "teams/" + team + ".json");
   if (!r.ok) return [];
   return (await r.json()).photos;
 }
@@ -274,11 +288,12 @@ function fillEvents() {
 // A link to a team's page that keeps the chosen event.
 function teamUrl(team) {
   const q = new URLSearchParams({ team });
+  if (program === "ftc") q.set("program", "ftc");
   for (const v of eventPicks()) q.append("event", v);
   for (const id of ["match", "camera"]) for (const v of picked[id]) q.append(id, v);
   if ($("sort").value) q.set("sort", $("sort").value);
   if (!team) q.delete("team");
-  return q.size ? "?" + String(q).replaceAll("%2C", ",") : "./";
+  return q.size ? "?" + String(q).replaceAll("%2C", ",") : homeUrl;
 }
 
 // Every photo in the index once, with all the teams read in it, for browsing without a team.
@@ -472,7 +487,7 @@ function browse() {
   });
 }
 
-const teamLink = ({ team }) => el("a", { href: "?" + new URLSearchParams({ team }), title: nameOf(team) }, team);
+const teamLink = ({ team }) => el("a", { href: "?" + new URLSearchParams(program === "ftc" ? { program, team } : { team }), title: nameOf(team) }, team);
 
 // When comparing cameras, say which one took each photo.
 const madeBy = (p) => picked.camera.size > 1 ? [el("span", { class: "by" }, cameraOf(p))] : [];
@@ -499,6 +514,10 @@ function home() {
   for (const [t, n] of teams)
     list.append(el("li", {}, el("a", { href: teamUrl(t) }, el("b", {}, t),
       el("span", { title: nameOf(t) }, nameOf(t)), el("i", {}, count(n, "photo")))));
+  if (!index.events.length) {
+    $("status").textContent = "No " + program.toUpperCase() + " photos yet.";
+    return;
+  }
   out.append(el("section", {}, el("h3", {}, "Teams with photos ", el("span", {}, String(teams.length))), list));
 }
 
@@ -573,7 +592,7 @@ async function show(text, step) {
     $("status").textContent = "No photos" + who + (picked.event.size ? " from " + pickNames("event", 2).replace(/^All/, "all") : "") + " yet.";
     if (elsewhere) action("See " + count(elsewhere, "photo") + " from other events",
       () => { picked.event.clear(); go("push"); });
-    else if (!hidden && !several) action("See all teams with photos", () => { $("team").value = ""; history.pushState(null, "", "./"); fromUrl(); });
+    else if (!hidden && !several && index.events.length) action("See all teams with photos", () => { $("team").value = ""; history.pushState(null, "", homeUrl); fromUrl(); });
   }
   if (several && either) action("Only photos with " + allOf, () => { either = false; show(text, false); });
   else if (several) {
@@ -672,6 +691,9 @@ window.addEventListener("popstate", () => {
   fromUrl();
 });
 
+document.querySelectorAll("#program a")[program === "ftc" ? 1 : 0].setAttribute("aria-current", "page");
+document.querySelector("h1 a").href = homeUrl;
+if (program === "ftc") $("team").placeholder = "Team number";
 load().then(fromUrl).catch((err) => {
   $("status").textContent = "The photo list didn't load. Check your connection, then reload the page.";
   console.error(err);
