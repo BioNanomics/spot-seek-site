@@ -190,6 +190,7 @@ const $ = (id) => document.getElementById(id);
 let index = null;
 const picked = { event: new Set(), match: new Set(), camera: new Set() };  // empty: everything
 let maybes = false;  // also show less certain matches
+let either = false;  // several teams: photos with any of them, not only photos with all of them
 let shown = 0;  // counts searches, so a slow one can't overwrite a newer one
 
 async function load() {
@@ -501,24 +502,27 @@ function home() {
   out.append(el("section", {}, el("h3", {}, "Teams with photos ", el("span", {}, String(teams.length))), list));
 }
 
-// One row per photo from each team's list, using only hits of at least min. row.teams: the searched
-// teams in it; row.found: how many.
+// One row per photo with all of the teams in it (or any of them, when `either` is on), using only
+// hits of at least min. row.teams: the searched teams in it; row.found: how many.
 function merge(teams, lists, min) {
   const byPhoto = new Map();
   lists.forEach((list, i) => {
     for (const p of list) {
       if (p[3] < min) continue;
-      if (!byPhoto.has(p[1])) byPhoto.set(p[1], Object.assign([...p], { teams: [], found: 0 }));
+      if (!byPhoto.has(p[1])) byPhoto.set(p[1], Object.assign([...p], { teams: [], found: 0, low: 100 }));
       const row = byPhoto.get(p[1]);
       row.teams.push({ team: teams[i], box: p[5] });
       row.found++;
+      row.low = Math.min(row.low, p[3]);
       if (p[3] > row[3]) { row[3] = p[3]; row[4] = p[4]; }
     }
   });
-  return [...byPhoto.values()];
+  if (either) return [...byPhoto.values()];
+  // All of them together is only as certain as the least certain one.
+  return [...byPhoto.values()].filter((p) => p.found === teams.length).map((p) => { p[3] = p.low; return p; });
 }
 
-// Every photo with any of the teams in text.
+// Photos of the team in text, or of several teams together.
 async function show(text, step) {
   const mine = ++shown, teams = teamsIn(text), several = teams.length > 1;
   if (!teams.length) {
@@ -538,36 +542,43 @@ async function show(text, step) {
   $("team-title").className = several ? "several" : "";
   $("team-title").hidden = false;
   document.title = (several ? "Teams " + teams.join(", ") : ("Team " + teams[0] + " " + nameOf(teams[0])).trim()) + " photos | SPOT Seek";
-  const who = several ? "teams " + teams.slice(0, -1).join(", ") + " or " + teams.at(-1) : "team " + teams[0];
+  const list = teams.slice(0, -1).join(", ") + (either ? " or " : " and ") + teams.at(-1);
+  const who = !several ? " of team " + teams[0] : either ? " of teams " + list : " with " + list + " together";
+  const allOf = teams.length === 2 ? "both teams" : "all " + teams.length + " teams";
+  const anyOf = teams.length === 2 ? "either team" : "any of these teams";
 
   const cut = 100 * (maybes ? index.maybe : index.show);
   const sure = merge(teams, lists, cut);
   const fits = (p) => inEvents(p[2]) && inMatch(p) && fromCamera(p);
   fillFilters(sure.filter((p) => inEvents(p[2])));
   const rows = sure.filter(fits);
-  const hidden = lists.flat().filter((p) => p[3] < cut && fits(p)).length;
+  const hidden = merge(teams, lists, 100 * index.maybe).filter(fits).length - rows.length;
   const elsewhere = sure.length - rows.length;
   const events = sections(rows, (p, now) => {
     const names = p.teams.map((t) => t.team).join(", ");
-    const shot = photo(p, names, p.teams.map((t) => t.box), now), under = [...(several ? p.teams.map(teamLink) : []), ...madeBy(p)];
+    const shot = photo(p, names, p.teams.map((t) => t.box), now), under = [...(several && either ? p.teams.map(teamLink) : []), ...madeBy(p)];
     return under.length ? el("div", { class: "shot" }, shot, el("p", {}, ...under)) : shot;
   });
 
   if (rows.length) {
-    const together = several ? rows.filter((p) => p.found === teams.length).length : 0;
-    const missing = teams.filter((t) => !rows.some((p) => p.teams.some((x) => x.team === t)));
-    $("status").textContent = count(rows.length, "photo") + (events > 1 ? " from " + events + " events" : "") +
-      (together ? ", " + together + " with " + (teams.length === 2 ? "both teams" : "all " + teams.length + " teams") : "") +
+    const missing = either ? teams.filter((t) => !rows.some((p) => p.teams.some((x) => x.team === t))) : [];
+    $("status").textContent = count(rows.length, "photo") + (several ? " with " + (either ? anyOf : allOf) : "") +
+      (events > 1 ? " from " + events + " events" : "") +
       (missing.length ? ". None of " + missing.join(" or ") + (picked.event.size || picked.match.size || picked.camera.size ? " with these filters." : " yet.") : "");
   } else if (picked.match.size || picked.camera.size) {
-    $("status").textContent = "No photos of " + who + " fit these filters.";
+    $("status").textContent = "No photos" + who + " fit these filters.";
     $("filters").hidden = false;
     action("Clear filters", clearFilters);
   } else {
-    $("status").textContent = "No photos of " + who + (picked.event.size ? " from " + pickNames("event", 2).replace(/^All/, "all") : "") + " yet.";
+    $("status").textContent = "No photos" + who + (picked.event.size ? " from " + pickNames("event", 2).replace(/^All/, "all") : "") + " yet.";
     if (elsewhere) action("See " + count(elsewhere, "photo") + " from other events",
       () => { picked.event.clear(); go("push"); });
-    else if (!hidden) action("See all teams with photos", () => { $("team").value = ""; history.pushState(null, "", "./"); fromUrl(); });
+    else if (!hidden && !several) action("See all teams with photos", () => { $("team").value = ""; history.pushState(null, "", "./"); fromUrl(); });
+  }
+  if (several && either) action("Only photos with " + allOf, () => { either = false; show(text, false); });
+  else if (several) {
+    const any = new Set(lists.flat().filter((p) => p[3] >= cut && fits(p)).map((p) => p[1])).size;
+    if (any > rows.length) action("See " + count(any, "photo") + " with " + anyOf, () => { either = true; show(text, false); });
   }
   // Phone number pads often have no comma, so this types it.
   action("Add another team", () => {
@@ -578,7 +589,7 @@ async function show(text, step) {
   });
   if (hidden) action("Show " + count(hidden, "less certain match", "less certain matches"),
     () => { maybes = true; show(text, false); });
-  else if (lists.flat().some((p) => p[3] >= cut && p[3] < 100 * index.show && fits(p))) action("Hide less certain matches",
+  else if (rows.some((p) => (p.low < 100 * index.show))) action("Hide less certain matches",
     () => { maybes = false; show(text, false); });
 }
 
@@ -601,7 +612,7 @@ function go(step) {
 function fromUrl() {
   const q = new URLSearchParams(location.search);
   const t = q.get("team") || "";
-  maybes = false;
+  maybes = either = false;
   $("team").value = t;
   // A link can name a season ("2026") or an event key. Events no longer in the index are dropped.
   const bySeason = seasons(), keys = index.events.map((ev) => ev.key);
@@ -617,6 +628,7 @@ $("f").addEventListener("submit", (e) => {
   const before = teamsIn(new URLSearchParams(location.search).get("team") || "");
   // A new team starts with all its photos, not the last one's filters. Adding a team keeps them.
   if (!teamsIn($("team").value).some((t) => before.includes(t))) { picked.match.clear(); picked.camera.clear(); }
+  either = false;
   go("push");
 });
 $("sort").addEventListener("change", () => go("push"));
