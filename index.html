@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Keeps search engines away until the official launch. Remove this line then. -->
+<meta name="robots" content="noindex">
+<title>SPOT Seek: find your team's event photos</title>
+<meta name="description" content="Type an FRC team number and see every FIRST Indiana Robotics event photo it appears in.">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<style>
+  :root {
+    /* From the logo: navy #0F1720, orange #FF6B1A, off-white #F4F5F2. */
+    --bg: #ffffff; --fg: #0f1720; --muted: #5b6470; --line: #dfe2e6; --card: #f4f5f2;
+    --accent: #ff6b1a; --accent-fg: #0f1720; --field: #7c8794;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1720; --fg: #f4f5f2; --muted: #9ba5b1; --line: #2a3542; --card: #192430; --field: #66727f; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header, main, footer { max-width: 1320px; margin: 0 auto; padding: 0 24px; }
+  a { color: inherit; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+  /* Home: logo above the search. Team page (body.team): one slim bar, so photos start higher. */
+  header { padding-top: 40px; }
+  h1 { margin: 0 0 8px; line-height: 0; }
+  h1 a { display: inline-block; }
+  /* The logo file has empty space around the letters; pull it in line with the text. */
+  h1 img { height: 92px; width: auto; margin: -15px 0 -15px -8px; display: block; }
+  .lede { font-size: 1.125rem; color: var(--muted); margin: 18px 0 20px; }
+  form { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  input[type=search], select, button { font: inherit; height: 48px; border-radius: 6px; }
+  input[type=search], select { border: 1px solid var(--field); background: var(--bg); color: var(--fg); }
+  input[type=search] { font-size: 1.25rem; font-weight: 600; padding: 0 14px; width: 9ch; min-width: 130px; }
+  input[type=search]::placeholder { color: var(--muted); font-weight: 400; opacity: 1; }
+  select { padding: 0 10px; max-width: 100%; }
+  button { padding: 0 20px; border: 0; cursor: pointer; background: var(--accent); color: var(--accent-fg); font-weight: 650; }
+  button.plain { height: auto; padding: 6px 0; background: none; color: inherit; font-weight: 600;
+                 text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px;
+                 text-underline-offset: 4px; }
+  body.team header { display: flex; align-items: center; gap: 12px 28px; padding-top: 16px; padding-bottom: 16px; }
+  body.team h1 { margin: 0; }
+  body.team h1 img { height: 60px; margin: -10px 0 -10px -5px; }
+  body.team .lede { display: none; }
+
+  /* The team is the headline: its number, set like one on a bumper. */
+  #team-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 20px; margin: 20px 0 0; line-height: 1; }
+  #team-title b { font-size: clamp(4.25rem, 11vw, 8rem); font-weight: 850; letter-spacing: -0.045em; margin-left: -0.04em;
+                  font-variant-numeric: tabular-nums; line-height: .95; }
+  #team-title span { font-size: clamp(1.4rem, 3vw, 2.25rem); font-weight: 600; letter-spacing: -0.015em; line-height: 1.15; }
+  #status { font-size: 1.125rem; color: var(--muted); margin: 12px 0 0; }
+  #status:empty { display: none; }
+  #actions { display: flex; flex-wrap: wrap; gap: 0 24px; margin-top: 4px; }
+  #actions:empty { display: none; }
+
+  section { margin: 32px 0 0; }
+  section h3 { font-size: 1.25rem; letter-spacing: -0.01em; margin: 0 0 12px; }
+  section h3 span { color: var(--muted); font-weight: 400; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+  .photo { display: block; position: relative; aspect-ratio: 3 / 2; background: var(--card); overflow: hidden; border-radius: 3px; }
+  .photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .photo .tag { position: absolute; left: 8px; bottom: 8px; font-size: .8125rem; padding: 2px 8px; border-radius: 3px;
+                background: #0f1720; color: #fff; }
+
+  /* The logo's viewfinder, closing in on the team's number. */
+  .finder { position: absolute; opacity: 0; transform: scale(1.5); transition: opacity .12s, transform .18s ease-out; pointer-events: none;
+            --c: #ff6b1a; --l: min(14px, 38%); --t: 3px;
+            background:
+              linear-gradient(var(--c) 0 0) 0 0 / var(--l) var(--t), linear-gradient(var(--c) 0 0) 0 0 / var(--t) var(--l),
+              linear-gradient(var(--c) 0 0) 100% 0 / var(--l) var(--t), linear-gradient(var(--c) 0 0) 100% 0 / var(--t) var(--l),
+              linear-gradient(var(--c) 0 0) 0 100% / var(--l) var(--t), linear-gradient(var(--c) 0 0) 0 100% / var(--t) var(--l),
+              linear-gradient(var(--c) 0 0) 100% 100% / var(--l) var(--t), linear-gradient(var(--c) 0 0) 100% 100% / var(--t) var(--l);
+            background-repeat: no-repeat; filter: drop-shadow(0 0 1px rgba(0,0,0,.9)); }
+  .photo:hover .finder, .photo:focus-visible .finder { opacity: 1; transform: none; }
+  @media (hover: none) { .finder { opacity: 1; transform: none; } }  /* touch: nothing to hover, so always show it */
+  @media (prefers-reduced-motion: reduce) { .finder { transition: none; transform: none; } }
+
+  .recent.grid { grid-template-columns: repeat(4, 1fr); }
+  .recent a { text-decoration: none; }
+  .recent p { margin: 6px 0 8px; }
+  .recent p b { font-variant-numeric: tabular-nums; }
+  .teams { list-style: none; margin: 0; padding: 0; display: grid; gap: 0 24px;
+           grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+  .teams a { display: grid; grid-template-columns: 4.6rem 1fr auto; gap: 8px; align-items: baseline; min-height: 44px;
+             padding: 7px 0; text-decoration: none; }
+  .teams b { font-size: 1.375rem; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.3; }
+  .teams span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .teams i { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .teams a:hover b, .recent a:hover + p b { text-decoration: underline; text-decoration-color: var(--accent);
+             text-decoration-thickness: 3px; text-underline-offset: 4px; }
+
+  footer { color: var(--muted); font-size: .875rem; padding-top: 48px; padding-bottom: 40px; }
+  footer p { max-width: 75ch; margin: 0 0 8px; }
+  @media (max-width: 760px) {
+    header, main, footer { padding-left: 16px; padding-right: 16px; }
+    header { padding-top: 24px; }
+    h1 img { height: 72px; margin: -12px 0 -12px -6px; }
+    form { width: 100%; }
+    input[type=search] { flex: 1 1 0; width: auto; min-width: 0; }
+    select { flex-basis: 100%; }
+    body.team header { flex-direction: column; align-items: flex-start; }
+    body.team h1 img { height: 52px; margin: -8px 0 -8px -4px; }
+    .grid { grid-template-columns: 1fr; }
+    .recent.grid { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="./" aria-label="SPOT Seek home"><picture>
+    <source srcset="logo-white.svg" media="(prefers-color-scheme: dark)">
+    <img src="logo.svg" alt="SPOT Seek" width="727" height="204">
+  </picture></a></h1>
+  <p class="lede">Find your team in FIRST Indiana Robotics event photos.</p>
+  <form id="f" role="search">
+    <input id="team" type="search" inputmode="numeric" pattern="[0-9]*" maxlength="5"
+           placeholder="3494" aria-label="Team number" autocomplete="off">
+    <button type="submit">Find photos</button>
+    <select id="event" aria-label="Season or event" hidden></select>
+  </form>
+</header>
+<main>
+  <h2 id="team-title" hidden></h2>
+  <p id="status" role="status" aria-live="polite">Loading photos…</p>
+  <div id="actions"></div>
+  <div id="results"></div>
+</main>
+<footer>
+  <!-- Credit line and license wording: to be replaced with FIN's approved text (v1.1). -->
+  <p>Team numbers are read automatically from robots, shirts, signs and banners, so a photo can be missed or
+     matched to the wrong team. Photos open on Flickr. To reuse one, ask its owner there.</p>
+  <p>SPOT stands for Scouting Performance Of Teams.</p>
+  <p id="updated"></p>
+</footer>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let index = null;
+let maybes = false;  // also show less certain matches
+let shown = 0;  // counts searches, so a slow one can't overwrite a newer one
+
+async function load() {
+  const r = await fetch("seek.json", { cache: "no-cache" });
+  if (!r.ok) throw new Error("seek.json " + r.status);
+  index = await r.json();
+  if (index.generated) $("updated").textContent = "Photos updated " +
+    new Date(index.generated).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) + ".";
+}
+
+// [[thumb, page, eventIdx, score0to100, weight, box], ...] for one team.
+// Weight 2: number on a robot, shirt, pit sign or banner. Weight 1: only on an LED driver-station sign.
+// box: [x0, y0, x1, y1] around the number, with the photo's long side at index.side pixels.
+async function photosFor(team) {
+  if (!index.split) {
+    const list = index.teams[team] || [];
+    return list.map(([i, s, w, box]) => index.photos[i].concat([s, w || 2, box]));
+  }
+  if (!index.teams[team]) return [];
+  const r = await fetch("teams/" + team + ".json");
+  if (!r.ok) return [];
+  return (await r.json()).photos;
+}
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.append(...kids);
+  return e;
+}
+
+const count = (n, one, many) => n + " " + (n === 1 ? one : many || one + "s");
+const nameOf = (team) => (index.names || {})[team] || "";
+
+// "Boiler Bot Battle" runs every year, so the year is part of the name shown.
+function eventName(ev) {
+  return ev.year && !String(ev.name).includes(ev.year) ? ev.name + " " + ev.year : ev.name;
+}
+
+// The filter's value is "" (everything), a season ("2026") or an event key ("2026inbbb").
+function inFilter(ev, value) {
+  return !value || ev.key === value || String(ev.year) === value;
+}
+
+// One menu: each season, with its events under it, newest first.
+function fillEvents() {
+  const seasons = new Map();
+  for (const ev of index.events) {
+    if (!seasons.has(ev.year)) seasons.set(ev.year, []);
+    seasons.get(ev.year).push(ev);
+  }
+  const sel = $("event");
+  sel.replaceChildren(el("option", { value: "" }, "All events"));
+  for (const year of [...seasons.keys()].sort((a, b) => b - a)) {
+    const evs = seasons.get(year).sort((a, b) => String(b.start || "").localeCompare(String(a.start || "")));
+    const group = el("optgroup", { label: year + " season" });
+    if (evs.length > 1) group.append(el("option", { value: year }, "All " + year + " events"));
+    for (const ev of evs) group.append(el("option", { value: ev.key }, eventName(ev)));
+    sel.append(group);
+  }
+  sel.hidden = index.events.length < 2;
+}
+
+// A link to a team's page that keeps the chosen event.
+function teamUrl(team) {
+  const q = new URLSearchParams({ team });
+  if ($("event").value) q.set("event", $("event").value);
+  return "?" + q;
+}
+
+// One photo. The crop is moved to keep the number in view, and the finder is placed around it.
+function photo([thumb, page, , score, , box], team, href, now) {
+  const img = el("img", { alt: "Photo showing team " + team, loading: now ? "eager" : "lazy",
+                          referrerpolicy: "no-referrer" });  // Drive refuses thumbnails sent with a referrer
+  const a = el("a", href ? { class: "photo", href } :
+    { class: "photo", href: page, target: "_blank", rel: "noopener", title: "Open on Flickr" }, img);
+  if (score < 100 * index.show) a.append(el("span", { class: "tag" }, "Less certain"));
+  if (box) {
+    const finder = el("span", { class: "finder" });
+    const place = () => {
+      const w = img.naturalWidth, h = img.naturalHeight, W = a.clientWidth, H = a.clientHeight;
+      if (!w || !W) return;
+      const toThumb = Math.max(w, h) / index.side, s = Math.max(W / w, H / h);
+      const [x0, y0, x1, y1] = box.map((v) => v * toThumb * s);
+      // How far the photo sticks out of its frame, and the shift that centers the number.
+      const shift = (over, mid, size) => Math.min(Math.max(mid - size / 2, 0), Math.max(over, 0));
+      const dx = shift(w * s - W, (x0 + x1) / 2, W), dy = shift(h * s - H, (y0 + y1) / 2, H);
+      img.style.objectPosition = -dx + "px " + -dy + "px";
+      const bw = Math.max(x1 - x0 + 14, 30), bh = Math.max(y1 - y0 + 12, 24);
+      const left = Math.max(3, (x0 + x1) / 2 - dx - bw / 2), top = Math.max(3, (y0 + y1) / 2 - dy - bh / 2);
+      Object.assign(finder.style, { left: left + "px", top: top + "px",
+        width: Math.min(bw, W - 3 - left) + "px", height: Math.min(bh, H - 3 - top) + "px" });
+    };
+    img.addEventListener("load", place);
+    sizes.observe(a);
+    a.place = place;
+    a.append(finder);
+  }
+  img.src = thumb;
+  return a;
+}
+const sizes = new ResizeObserver((all) => { for (const e of all) e.target.place(); });
+
+function clear() {
+  sizes.disconnect();
+  $("results").replaceChildren();
+  $("actions").replaceChildren();
+  $("team-title").hidden = true;
+  $("status").textContent = "";
+}
+
+function action(label, run) {
+  const b = el("button", { type: "button", class: "plain" }, label);
+  b.addEventListener("click", run);
+  $("actions").append(b);
+}
+
+// Home: a few recent photos, then every team in the index (or in the chosen event).
+function home() {
+  shown++;
+  clear();
+  document.body.classList.remove("team");
+  document.title = "SPOT Seek: find your team's event photos";
+  const out = $("results"), filter = $("event").value;
+  // Newest event first in the file; show only the newest one that fits the filter.
+  const all = (index.recent || []).filter((p) => inFilter(index.events[p[2]], filter));
+  const recent = all.filter((p) => p[2] === all[0][2]);
+  if (recent.length) {
+    const grid = el("div", { class: "grid recent" });
+    for (const p of recent) {
+      const team = String(p[6]);
+      grid.append(el("div", {}, photo(p, team, teamUrl(team), true), el("p", {}, el("b", {}, team), " " + nameOf(team))));
+    }
+    out.append(el("section", {}, el("h3", {}, "From " + eventName(index.events[recent[0][2]])), grid));
+  }
+  const list = el("ul", { class: "teams" });
+  const total = (per) => Object.entries(per).reduce((n, [ei, c]) => n + (inFilter(index.events[ei], filter) ? c : 0), 0);
+  const teams = Object.entries(index.counts || {}).map(([t, per]) => [t, total(per)]).filter(([, n]) => n)
+    .sort((a, b) => a[0] - b[0]);
+  for (const [t, n] of teams)
+    list.append(el("li", {}, el("a", { href: teamUrl(t) }, el("b", {}, t),
+      el("span", { title: nameOf(t) }, nameOf(t)), el("i", {}, count(n, "photo")))));
+  out.append(el("section", {}, el("h3", {}, "Teams with photos ", el("span", {}, String(teams.length))), list));
+}
+
+async function show(team, push) {
+  const mine = ++shown;
+  if (!/^[1-9][0-9]{0,4}$/.test(team)) {
+    clear();
+    $("status").textContent = "Enter a team number, like 3494.";
+    return;
+  }
+  if (push) {
+    const u = new URL(location.href);
+    u.search = teamUrl(team);
+    if (u.href !== location.href) history.pushState(null, "", u);
+  }
+  const everywhere = await photosFor(team);
+  if (mine !== shown) return;
+  clear();
+  document.body.classList.add("team");
+  const name = nameOf(team), filter = $("event").value;
+  $("team-title").replaceChildren(el("b", {}, team), el("span", {}, name));
+  $("team-title").hidden = false;
+  document.title = "Team " + team + (name ? " " + name : "") + " photos | SPOT Seek";
+
+  const cut = 100 * (maybes ? index.maybe : index.show);
+  const sure = everywhere.filter((p) => p[3] >= cut);
+  const here = (p) => inFilter(index.events[p[2]], filter);
+  const rows = sure.filter(here);
+  const hidden = everywhere.filter(here).length - rows.length;
+  const elsewhere = sure.length - rows.length;
+  const where = filter ? " from " + $("event").selectedOptions[0].textContent : "";
+
+  // Group by event, newest event first.
+  const byEvent = new Map();
+  for (const p of rows) {
+    if (!byEvent.has(p[2])) byEvent.set(p[2], []);
+    byEvent.get(p[2]).push(p);
+  }
+  if (rows.length) {
+    $("status").textContent = count(rows.length, "photo") + (byEvent.size > 1 ? " from " + byEvent.size + " events" : "");
+  } else {
+    $("status").textContent = "No photos of team " + team + where + " yet.";
+    if (elsewhere) action("See " + count(elsewhere, "photo") + " from other events",
+      () => { $("event").value = ""; show(team, true); });
+    else if (!hidden) action("See all teams with photos", () => { $("team").value = ""; history.pushState(null, "", "./"); fromUrl(); });
+  }
+  if (hidden) action("Show " + count(hidden, "less certain match", "less certain matches"),
+    () => { maybes = true; show(team, false); });
+  else if (rows.some((p) => p[3] < 100 * index.show)) action("Hide less certain matches",
+    () => { maybes = false; show(team, false); });
+
+  const order = [...byEvent.keys()].sort((a, b) =>
+    String(index.events[b].start || "").localeCompare(String(index.events[a].start || "")));
+  let placed = 0;  // the first screenful loads at once, the rest as you scroll
+  for (const ei of order) {
+    // Strongest evidence first, then most certain.
+    const list = byEvent.get(ei).sort((a, b) => (b[4] || 2) - (a[4] || 2) || b[3] - a[3]);
+    const head = el("h3", {}, eventName(index.events[ei]));
+    if (byEvent.size > 1) head.append(" ", el("span", {}, count(list.length, "photo")));
+    $("results").append(el("section", {}, head, el("div", { class: "grid" }, ...list.map((p) => photo(p, team, "", placed++ < 12)))));
+  }
+}
+
+function fromUrl() {
+  const q = new URLSearchParams(location.search);
+  const t = q.get("team") || "";
+  maybes = false;
+  $("team").value = t;
+  $("event").value = q.get("event") || "";
+  if ($("event").selectedIndex < 0) $("event").value = "";  // an event no longer in the index
+  if (t) show(t, false); else home();
+}
+
+$("f").addEventListener("submit", (e) => { e.preventDefault(); show($("team").value.trim(), true); });
+$("event").addEventListener("change", () => { const t = $("team").value.trim(); if (t) show(t, true); else home(); });
+window.addEventListener("popstate", fromUrl);
+
+load().then(() => { fillEvents(); fromUrl(); }).catch((err) => {
+  $("status").textContent = "The photo list didn't load. Check your connection, then reload the page.";
+  console.error(err);
+});
+</script>
+</body>
+</html>
