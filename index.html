@@ -203,6 +203,7 @@ const picked = { event: new Set(), match: new Set(), camera: new Set() };  // em
 const program = new URLSearchParams(location.search).get("program") === "ftc" ? "ftc" : "frc";
 const data = program === "ftc" ? "ftc/" : "";
 const homeUrl = program === "ftc" ? "?program=ftc" : "./";
+const MISC = "misc";  // ?team=misc: the photos with no team found
 let maybes = false;  // also show less certain matches
 let either = false;  // several teams: photos with any of them, not only photos with all of them
 let shown = 0;  // counts searches, so a slow one can't overwrite a newer one
@@ -221,11 +222,13 @@ async function load() {
 // Weight 2: number on a robot, shirt, pit sign or banner. Weight 1: only on an LED driver-station sign.
 // box: [x0, y0, x1, y1] around the number, with the photo's long side at index.side pixels.
 async function photosFor(team) {
+  if (team === MISC && !index.split)
+    return (index.misc || []).map((i) => [...index.photos[i].slice(0, 3), 100, 2, null, index.photos[i][3]]);
   if (!index.split) {
     const list = index.teams[team] || [];
     return list.map(([i, s, w, box]) => [...index.photos[i].slice(0, 3), s, w || 2, box, index.photos[i][3]]);
   }
-  if (!index.teams[team]) return [];
+  if (team !== MISC && !index.teams[team]) return [];
   const r = await fetch(data + "teams/" + team + ".json");
   if (!r.ok) return [];
   return (await r.json()).photos;
@@ -415,7 +418,7 @@ function sections(rows, each) {
 // One photo. The crop is moved to keep the number in view, and the finder is placed around it.
 // boxes: where the numbers are; the first one steers the crop.
 function photo([thumb, page, , score], team, boxes, now) {
-  const img = el("img", { alt: "Photo showing team " + team, loading: now ? "eager" : "lazy",
+  const img = el("img", { alt: team ? "Photo showing team " + team : "Event photo", loading: now ? "eager" : "lazy",
                           referrerpolicy: "no-referrer" });  // Drive refuses thumbnails sent with a referrer
   const a = el("a", { class: "photo", href: page, target: "_blank", rel: "noopener", title: "Open on Flickr" }, img);
   if (score < 100 * index.show) a.append(el("span", { class: "tag" }, "Less certain"));
@@ -518,6 +521,9 @@ function home() {
     $("status").textContent = "No " + program.toUpperCase() + " photos yet.";
     return;
   }
+  const misc = total(index.misc_counts || {});
+  if (misc) list.prepend(el("li", {}, el("a", { href: teamUrl(MISC) }, el("b", {}, "Misc"),
+    el("span", {}, "No team"), el("i", {}, count(misc, "photo")))));
   out.append(el("section", {}, el("h3", {}, "Teams with photos ", el("span", {}, String(teams.length))), list));
 }
 
@@ -539,6 +545,30 @@ function merge(teams, lists, min) {
   if (either) return [...byPhoto.values()];
   // All of them together is only as certain as the least certain one.
   return [...byPhoto.values()].filter((p) => p.found === teams.length).map((p) => { p[3] = p.low; return p; });
+}
+
+// The photos where no team number was found.
+async function showMisc(step) {
+  const mine = ++shown;
+  $("team").value = MISC;
+  if (step) setUrl(MISC, step);
+  const all = (await photosFor(MISC)).filter((p) => inEvents(p[2]));
+  if (mine !== shown) return;
+  clear();
+  document.body.classList.add("team");
+  $("team-title").replaceChildren("Misc photos");
+  $("team-title").className = "words";
+  $("team-title").hidden = false;
+  document.title = "Misc photos | SPOT Seek";
+  fillFilters(all);
+  const rows = all.filter((p) => inMatch(p) && fromCamera(p));
+  $("status").textContent = rows.length ? count(rows.length, "photo") + " where no team number was found" : "No misc photos fit these filters.";
+  if (!rows.length && all.length) action("Clear filters", clearFilters);
+  action("See all teams with photos", () => { $("team").value = ""; go("push"); });
+  sections(rows, (p, now) => {
+    const shot = photo(p, "", [], now), by = madeBy(p);
+    return by.length ? el("div", { class: "shot" }, shot, el("p", {}, ...by)) : shot;
+  });
 }
 
 // Photos of the team in text, or of several teams together.
@@ -623,6 +653,7 @@ function setUrl(team, step) {
 function go(step) {
   fillEvents();
   const team = $("team").value.trim();
+  if (team.toLowerCase() === MISC) return showMisc(step);
   if (team) return show(team, step);
   if (step) setUrl("", step);
   if (!index.split && (picked.match.size || picked.camera.size || $("sort").value)) browse(); else home();
