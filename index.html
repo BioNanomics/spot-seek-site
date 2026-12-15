@@ -59,7 +59,26 @@
   #actions:empty { display: none; }
   #filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
   #filters select { height: 44px; }
-  #filters select.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+  /* Menus where several can be picked: a <details> of checkboxes. */
+  .menu { position: relative; }
+  .menu summary { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; cursor: pointer; list-style: none;
+                  border: 1px solid var(--field); border-radius: 6px; background: var(--bg); user-select: none; -webkit-user-select: none; }
+  .menu summary::-webkit-details-marker { display: none; }
+  .menu summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu summary::after { content: ""; flex: none; width: 7px; height: 7px; margin: -4px 2px 0 auto; border: solid currentColor;
+                         border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  .menu.on summary { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+  .menu .list { position: absolute; z-index: 2; top: calc(100% + 4px); left: 0; width: 300px; max-width: calc(100vw - 32px);
+                max-height: min(420px, 60vh); overflow-y: auto; overscroll-behavior: contain; padding: 6px 0;
+                background: var(--bg); border: 1px solid var(--field); border-radius: 6px; box-shadow: 0 8px 24px rgba(15,23,32,.28); }
+  .menu label { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 14px; cursor: pointer; }
+  .menu label:hover { background: var(--card); }
+  .menu label:focus-within { background: var(--card); }
+  .menu input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
+  .menu i { margin-left: auto; font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .menu .list p { margin: 8px 0 2px; padding: 8px 14px 0; border-top: 1px solid var(--line); font-weight: 650; }
+  .menu .clear { position: sticky; bottom: -6px; margin: 6px 0 -6px; padding: 4px 14px 8px; background: var(--bg); border-top: 1px solid var(--line); }
+  .shot .by { color: var(--muted); }
   #team-title.words { font-size: clamp(2rem, 5vw, 3.25rem); font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; }
   .shot p { margin: 6px 0 8px; font-variant-numeric: tabular-nums; }
   .shot p a { font-weight: 700; text-decoration: none; margin-right: 10px; }
@@ -112,7 +131,8 @@
     form { width: 100%; }
     input[type=search] { flex: 1 1 0; width: auto; min-width: 0; }
     form select { flex-basis: 100%; }
-    #filters select { flex: 1 1 40%; min-width: 0; }
+    #filters select, #filters .menu { flex: 1 1 40%; min-width: 0; }
+    #camera .list { left: auto; right: 0; }
     body.team header { flex-direction: column; align-items: flex-start; }
     body.team h1 img { height: 52px; margin: -8px 0 -8px -4px; }
     .grid { grid-template-columns: 1fr; }
@@ -139,8 +159,8 @@
   <p id="status" role="status" aria-live="polite">Loading photos…</p>
   <div id="actions"></div>
   <div id="filters" hidden>
-    <select id="match" aria-label="Match"></select>
-    <select id="camera" aria-label="Camera"></select>
+    <details id="match" class="menu"><summary aria-label="Matches"><span></span></summary><div class="list"></div></details>
+    <details id="camera" class="menu"><summary aria-label="Cameras"><span></span></summary><div class="list"></div></details>
     <select id="sort" aria-label="Order">
       <option value="">Clearest first</option>
       <option value="time">In the order taken</option>
@@ -165,6 +185,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 let index = null;
+const picked = { match: new Set(), camera: new Set() };  // empty: everything
 let maybes = false;  // also show less certain matches
 let shown = 0;  // counts searches, so a slow one can't overwrite a newer one
 
@@ -234,7 +255,8 @@ function fillEvents() {
 // A link to a team's page that keeps the chosen event.
 function teamUrl(team) {
   const q = new URLSearchParams({ team });
-  for (const id of ["event", "match", "camera", "sort"]) if ($(id).value) q.set(id, $(id).value);
+  for (const id of ["event", "sort"]) if ($(id).value) q.set(id, $(id).value);
+  for (const id of ["match", "camera"]) for (const v of picked[id]) q.append(id, v);
   if (!team) q.delete("team");
   return q.size ? "?" + q : "./";
 }
@@ -255,38 +277,72 @@ function allPhotos() {
   return [...byPhoto.values()].map((e) => Object.assign(e.row, { teams: e.teams }));
 }
 
-// "in": during any match, "out": the rest, or a match key.
-function inMatch(p, value) {
-  const m = p[6][2];
-  return !value || (value === "in" ? m !== null : value === "out" ? m === null : m !== null && index.matches[m][0] === value);
+// A pick is "in" (during any match), "out" (the rest) or a match key. A photo fits if any pick does.
+function inMatch(p) {
+  const m = p[6][2], picks = picked.match;
+  return !picks.size || (m === null ? picks.has("out") : picks.has("in") || picks.has(index.matches[m][0]));
 }
-const fromCamera = (p, value) => !value || index.cameras[p[6][1]] === value;
+const cameraOf = (p) => index.cameras[p[6][1]] || "";
+const fromCamera = (p) => !picked.camera.size || picked.camera.has(cameraOf(p));
+
+function pickName(id, value) {
+  if (id === "camera") return value;
+  if (value === "in") return "During a match";
+  if (value === "out") return "Other photos";
+  return index.matches.find(([key]) => key === value)[2];
+}
+
+// "Qualification 14", or "Qualification 14 and Qualification 15". Past `most` picks, just a count.
+function pickNames(id, most) {
+  const names = [...picked[id]].map((v) => pickName(id, v));
+  if (names.length <= most) return names.join(" and ");
+  const whole = picked[id].has("in") || picked[id].has("out");  // not a single match
+  return names.length + (id === "camera" ? " cameras" : whole ? " choices" : " matches");
+}
 
 // Fill the match and camera menus with what these photos have. Each menu counts photos that pass
-// the other one, and keeps its current choice even when that leaves nothing.
+// the other one, and keeps its picks even when that leaves nothing.
 function fillFilters(rows) {
-  const match = $("match").value, camera = $("camera").value;
-  const option = (value, label, n) => el("option", { value }, n === undefined ? label : label + " (" + n + ")");
   const tally = (list, key) => { const t = new Map(); for (const p of list) t.set(key(p), (t.get(key(p)) || 0) + 1); return t; };
+  const item = (id, value, n) => {
+    const box = el("input", { type: "checkbox", value });
+    box.checked = picked[id].has(value);
+    return el("label", {}, box, el("span", {}, pickName(id, value)), el("i", {}, String(n || 0)));
+  };
 
-  const perMatch = tally(rows.filter((p) => fromCamera(p, camera)), (p) => p[6][2]);
+  const perMatch = tally(rows.filter(fromCamera), (p) => p[6][2]);
   const all = [...perMatch.values()].reduce((a, b) => a + b, 0), out = perMatch.get(null) || 0;
-  $("match").replaceChildren(option("", "All moments"), option("in", "During a match", all - out), option("out", "Other photos", out));
   const groups = new Map();
-  index.matches.forEach(([key, ev, label], i) => {
-    if (!perMatch.has(i) && key !== match) return;
-    if (!groups.has(ev)) groups.set(ev, el("optgroup", { label: eventName(index.events[ev]) }));
-    groups.get(ev).append(option(key, label, perMatch.get(i) || 0));
+  index.matches.forEach(([key, ev], i) => {
+    if (!perMatch.has(i) && !picked.match.has(key)) return;
+    if (!groups.has(ev)) groups.set(ev, [el("p", {}, eventName(index.events[ev]))]);
+    groups.get(ev).push(item("match", key, perMatch.get(i)));
   });
-  $("match").append(...[...groups.keys()].sort((a, b) => b - a).map((ev) => groups.get(ev)));
+  fillMenu("match", "All moments", [item("match", "in", all - out), item("match", "out", out),
+    ...[...groups.keys()].sort((a, b) => b - a).flatMap((ev) => groups.get(ev))]);
 
-  const perCamera = tally(rows.filter((p) => inMatch(p, match)), (p) => index.cameras[p[6][1]]);
-  $("camera").replaceChildren(option("", "All cameras"), ...index.cameras.filter((c) => perCamera.has(c) || c === camera)
-    .sort().map((c) => option(c, c, perCamera.get(c) || 0)));
-  $("match").value = match;
-  $("camera").value = camera;
-  for (const id of ["match", "camera"]) $(id).classList.toggle("on", !!$(id).value);
+  const perCamera = tally(rows.filter(inMatch), cameraOf);
+  fillMenu("camera", "All cameras", index.cameras.filter((c) => perCamera.has(c) || picked.camera.has(c))
+    .sort().map((c) => item("camera", c, perCamera.get(c))));
   $("filters").hidden = !rows.length;
+}
+
+// Redraw one menu, keeping its scroll position and keyboard focus.
+function fillMenu(id, everything, items) {
+  const menu = $(id), list = menu.querySelector(".list"), top = list.scrollTop;
+  const focus = list.contains(document.activeElement) ? document.activeElement.value : null;
+  const label = pickNames(id, 1) || everything;
+  menu.querySelector("summary span").textContent = label;
+  menu.querySelector("summary").setAttribute("aria-label", (id === "match" ? "Matches: " : "Cameras: ") + label);
+  menu.classList.toggle("on", picked[id].size > 0);
+  list.replaceChildren(...items);
+  if (picked[id].size) {
+    const clear = el("button", { type: "button", class: "plain" }, "Show " + everything.toLowerCase());
+    clear.addEventListener("click", () => { picked[id].clear(); menu.open = false; menu.querySelector("summary").focus(); go("push"); });
+    list.append(el("div", { class: "clear" }, clear));
+  }
+  list.scrollTop = top;
+  if (focus !== null) [...list.querySelectorAll("input")].find((b) => b.value === focus)?.focus({ preventScroll: true });
 }
 
 function arrange(list) {
@@ -373,13 +429,11 @@ function browse() {
   shown++;
   clear();
   document.body.classList.add("team");
-  const filter = $("event").value, match = $("match").value, camera = $("camera").value;
+  const filter = $("event").value;
   const here = allPhotos().filter((p) => inFilter(index.events[p[2]], filter));
   fillFilters(here);
-  const rows = here.filter((p) => inMatch(p, match) && fromCamera(p, camera));
-  const m = index.matches.find(([key]) => key === match);
-  const moment = m ? m[2] : match === "in" ? "During a match" : match === "out" ? "Other photos" : "";
-  const title = moment && camera ? moment + ", " + camera : moment || camera || "All photos";
+  const rows = here.filter((p) => inMatch(p) && fromCamera(p));
+  const title = [pickNames("match", 2), pickNames("camera", 2)].filter(Boolean).join(", ") || "All photos";
   $("team-title").replaceChildren(title);
   $("team-title").className = "words";
   $("team-title").hidden = false;
@@ -389,13 +443,17 @@ function browse() {
   sections(rows, (p, now) => {
     const teams = p.teams.map((t) => t.team);
     return el("div", { class: "shot" }, photo(p, teams.join(", "), p.teams.map((t) => t.box), "", now),
-      el("p", {}, ...p.teams.map(({ team }) => el("a", { href: "?" + new URLSearchParams({ team }), title: nameOf(team) }, team))));
+      el("p", {}, ...p.teams.map(({ team }) => el("a", { href: "?" + new URLSearchParams({ team }), title: nameOf(team) }, team)), ...madeBy(p)));
   });
 }
 
+// When comparing cameras, say which one took each photo.
+const madeBy = (p) => picked.camera.size > 1 ? [el("span", { class: "by" }, cameraOf(p))] : [];
+
 function clearFilters() {
-  $("match").value = $("camera").value = "";
-  go(true);
+  picked.match.clear();
+  picked.camera.clear();
+  go("push");
 }
 
 // Home: a few recent photos, then every team in the index (or in the chosen event).
@@ -428,18 +486,14 @@ function home() {
   out.append(el("section", {}, el("h3", {}, "Teams with photos ", el("span", {}, String(teams.length))), list));
 }
 
-async function show(team, push) {
+async function show(team, step) {
   const mine = ++shown;
   if (!/^[1-9][0-9]{0,4}$/.test(team)) {
     clear();
     $("status").textContent = "Enter a team number, like 3494.";
     return;
   }
-  if (push) {
-    const u = new URL(location.href);
-    u.search = teamUrl(team);
-    if (u.href !== location.href) history.pushState(null, "", u);
-  }
+  if (step) setUrl(team, step);
   const everywhere = await photosFor(team);
   if (mine !== shown) return;
   clear();
@@ -450,25 +504,27 @@ async function show(team, push) {
   document.title = "Team " + team + (name ? " " + name : "") + " photos | SPOT Seek";
 
   const cut = 100 * (maybes ? index.maybe : index.show);
-  const match = $("match").value, camera = $("camera").value;
   const sure = everywhere.filter((p) => p[3] >= cut);
-  const fits = (p) => inFilter(index.events[p[2]], filter) && inMatch(p, match) && fromCamera(p, camera);
+  const fits = (p) => inFilter(index.events[p[2]], filter) && inMatch(p) && fromCamera(p);
   fillFilters(sure.filter((p) => inFilter(index.events[p[2]], filter)));
   const rows = sure.filter(fits);
   const hidden = everywhere.filter(fits).length - rows.length;
   const elsewhere = sure.length - rows.length;
-  const events = sections(rows, (p, now) => photo(p, team, [p[5]], "", now));
+  const events = sections(rows, (p, now) => {
+    const shot = photo(p, team, [p[5]], "", now), by = madeBy(p);
+    return by.length ? el("div", { class: "shot" }, shot, el("p", {}, ...by)) : shot;
+  });
 
   if (rows.length) {
     $("status").textContent = count(rows.length, "photo") + (events > 1 ? " from " + events + " events" : "");
-  } else if (match || camera) {
+  } else if (picked.match.size || picked.camera.size) {
     $("status").textContent = "No photos of team " + team + " fit these filters.";
     $("filters").hidden = false;
     action("Clear filters", clearFilters);
   } else {
     $("status").textContent = "No photos of team " + team + (filter ? " from " + $("event").selectedOptions[0].textContent : "") + " yet.";
     if (elsewhere) action("See " + count(elsewhere, "photo") + " from other events",
-      () => { $("event").value = ""; show(team, true); });
+      () => { $("event").value = ""; show(team, "push"); });
     else if (!hidden) action("See all teams with photos", () => { $("team").value = ""; history.pushState(null, "", "./"); fromUrl(); });
   }
   if (hidden) action("Show " + count(hidden, "less certain match", "less certain matches"),
@@ -477,12 +533,19 @@ async function show(team, push) {
     () => { maybes = false; show(team, false); });
 }
 
-// Draw what the search box and filters say. push: make it a step for the Back button.
-function go(push) {
+// Put the current search and filters in the address. step: "push" makes it a step for the Back
+// button, "replace" changes the current one.
+function setUrl(team, step) {
+  const u = new URL(teamUrl(team), location.href);
+  if (u.href !== location.href) history[step + "State"](null, "", u);
+}
+
+// Draw what the search box and filters say.
+function go(step) {
   const team = $("team").value.trim();
-  if (team) return show(team, push);
-  if (push) history.pushState(null, "", teamUrl(""));
-  if (!index.split && ($("match").value || $("camera").value || $("sort").value)) browse(); else home();
+  if (team) return show(team, step);
+  if (step) setUrl("", step);
+  if (!index.split && (picked.match.size || picked.camera.size || $("sort").value)) browse(); else home();
 }
 
 function fromUrl() {
@@ -492,11 +555,8 @@ function fromUrl() {
   $("team").value = t;
   $("event").value = q.get("event") || "";
   if ($("event").selectedIndex < 0) $("event").value = "";  // an event no longer in the index
-  // The menus are filled for each page, so start with just the values the link asks for.
-  const match = q.get("match") || "", camera = q.get("camera") || "";
-  const known = ["", "in", "out"].includes(match) || index.matches.some(([key]) => key === match);
-  $("match").replaceChildren(el("option", { value: known ? match : "" }, ""));
-  $("camera").replaceChildren(el("option", { value: index.cameras.includes(camera) ? camera : "" }, ""));
+  const known = { match: ["in", "out", ...index.matches.map(([key]) => key)], camera: index.cameras };
+  for (const id of ["match", "camera"]) picked[id] = new Set(q.getAll(id).filter((v) => known[id].includes(v)));
   $("sort").value = q.get("sort") === "time" ? "time" : "";
   go(false);
 }
@@ -505,15 +565,47 @@ $("f").addEventListener("submit", (e) => {
   e.preventDefault();
   const team = $("team").value.trim();
   // A new team starts with all its photos, not the last one's filters.
-  if (team !== new URLSearchParams(location.search).get("team")) $("match").value = $("camera").value = "";
-  go(true);
+  if (team !== new URLSearchParams(location.search).get("team")) { picked.match.clear(); picked.camera.clear(); }
+  go("push");
 });
-for (const id of ["match", "camera", "sort"]) $(id).addEventListener("change", () => go(true));
+$("sort").addEventListener("change", () => go("push"));
 $("event").addEventListener("change", () => {
-  $("match").value = "";  // a match belongs to one event
-  go(true);
+  picked.match.clear();  // a match belongs to one event
+  go("push");
 });
-window.addEventListener("popstate", fromUrl);
+
+for (const id of ["match", "camera"]) {
+  const menu = $(id);
+  let stepped = false;  // everything picked while the menu is open is one step for the Back button
+  menu.addEventListener("toggle", () => { stepped = false; });
+  menu.addEventListener("change", (e) => {
+    const { value, checked } = e.target, picks = picked[id];
+    if (checked) {
+      // "During a match" already covers every single match, so the two replace each other.
+      if (value === "in") { for (const v of [...picks]) if (v !== "out") picks.delete(v); }
+      else if (id === "match" && value !== "out") picks.delete("in");
+      picks.add(value);
+    } else picks.delete(value);
+    const before = menu.getBoundingClientRect().top;
+    Promise.resolve(go(stepped ? "replace" : "push")).then(() =>
+      window.scrollBy(0, menu.getBoundingClientRect().top - before));  // keep the open menu under the pointer
+    stepped = true;
+  });
+}
+document.addEventListener("pointerdown", (e) => {
+  for (const m of document.querySelectorAll(".menu[open]")) if (!m.contains(e.target)) m.open = false;
+});
+document.addEventListener("focusin", (e) => {
+  for (const m of document.querySelectorAll(".menu[open]")) if (!m.contains(e.target)) m.open = false;
+});
+document.addEventListener("keydown", (e) => {
+  const open = e.key === "Escape" && document.querySelector(".menu[open]");
+  if (open) { open.open = false; open.querySelector("summary").focus(); }
+});
+window.addEventListener("popstate", () => {
+  for (const m of document.querySelectorAll(".menu[open]")) m.open = false;
+  fromUrl();
+});
 
 load().then(() => { fillEvents(); fromUrl(); }).catch((err) => {
   $("status").textContent = "The photo list didn't load. Check your connection, then reload the page.";
