@@ -9,7 +9,7 @@
 
 Type a team number to see the FIRST Indiana Robotics event photos it appears in.
 
-**Open it here: https://crey-09.github.io/spot-seek-site/**
+**Open it here: https://bionanomics.github.io/spot-seek-site/**
 
 ## What you can do
 
