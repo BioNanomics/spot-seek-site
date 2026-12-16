@@ -66,12 +66,11 @@
   #actions:empty { display: none; }
   #filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
   #filters select { height: 44px; }
+  #filters.events-only > :not(#event) { display: none; }
   /* Menus where several can be picked: a <details> of checkboxes. */
   .menu { position: relative; }
   .menu summary { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; cursor: pointer; list-style: none;
                   border: 1px solid var(--field); border-radius: 6px; background: var(--bg); user-select: none; -webkit-user-select: none; }
-  form .menu { min-width: 230px; }
-  form .menu summary { height: 48px; }
   .menu summary::-webkit-details-marker { display: none; }
   .menu summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .menu summary::after { content: ""; flex: none; width: 7px; height: 7px; margin: -4px 2px 0 auto; border: solid currentColor;
@@ -141,9 +140,9 @@
     h1 img { height: 72px; margin: -12px 0 -12px -6px; }
     form { width: 100%; }
     input[type=search] { flex: 1 1 0; width: auto; min-width: 0; }
-    form .menu { flex-basis: 100%; }
     #filters select, #filters .menu { flex: 1 1 40%; min-width: 0; }
-    #camera .list { left: auto; right: 0; }
+    /* The menu in the right-hand column opens leftwards, to stay on the screen. */
+    #event:not([hidden]) ~ #match .list, #event[hidden] ~ #camera .list { left: auto; right: 0; }
     body.team header { flex-direction: column; align-items: flex-start; }
     body.team h1 img { height: 52px; margin: -8px 0 -8px -4px; }
     .grid { grid-template-columns: 1fr; }
@@ -164,7 +163,6 @@
     <input id="team" type="search" inputmode="numeric" maxlength="80"
            placeholder="3494, 1501" aria-label="Team numbers, separated by commas" autocomplete="off">
     <button type="submit">Find photos</button>
-    <details id="event" class="menu" hidden><summary><span></span></summary><div class="list"></div></details>
   </form>
 </header>
 <main>
@@ -172,6 +170,7 @@
   <p id="status" role="status" aria-live="polite">Loading photos…</p>
   <div id="actions"></div>
   <div id="filters" hidden>
+    <details id="event" class="menu" hidden><summary><span></span></summary><div class="list"></div></details>
     <details id="match" class="menu"><summary aria-label="Matches"><span></span></summary><div class="list"></div></details>
     <details id="camera" class="menu"><summary aria-label="Cameras"><span></span></summary><div class="list"></div></details>
     <select id="sort" aria-label="Order">
@@ -369,7 +368,13 @@ function fillFilters(rows) {
   const perCamera = tally(rows.filter(inMatch), cameraOf);
   fillMenu("camera", "All cameras", index.cameras.filter((c) => perCamera.has(c) || picked.camera.has(c))
     .sort().map((c) => item("camera", c, perCamera.get(c))));
-  $("filters").hidden = !rows.length;
+  showFilters(rows.length > 0);
+}
+
+// With no photos to filter, only the events menu stays, so another event can still be picked.
+function showFilters(all) {
+  $("filters").classList.toggle("events-only", !all);
+  $("filters").hidden = !all && $("event").hidden;
 }
 
 // Redraw one menu, keeping its scroll position and keyboard focus.
@@ -507,7 +512,7 @@ function home() {
   clear();
   document.body.classList.remove("team");
   document.title = "SPOT Seek: find your team's event photos";
-  if (index.split) $("filters").hidden = true;
+  if (index.split) showFilters(false);
   else fillFilters(allPhotos().filter((p) => inEvents(p[2])));
   const out = $("results");
   const list = el("ul", { class: "teams" });
@@ -576,7 +581,7 @@ async function show(text, step) {
   const mine = ++shown, teams = teamsIn(text), several = teams.length > 1;
   if (!teams.length) {
     clear();
-    $("filters").hidden = true;
+    showFilters(false);
     $("status").textContent = "Enter a team number, like 3494, or several, like 3494, 1501.";
     return;
   }
@@ -616,7 +621,7 @@ async function show(text, step) {
       (missing.length ? ". None of " + missing.join(" or ") + (picked.event.size || picked.match.size || picked.camera.size ? " with these filters." : " yet.") : "");
   } else if (picked.match.size || picked.camera.size) {
     $("status").textContent = "No photos" + who + " fit these filters.";
-    $("filters").hidden = false;
+    showFilters(true);
     action("Clear filters", clearFilters);
   } else {
     $("status").textContent = "No photos" + who + (picked.event.size ? " from " + pickNames("event", 2).replace(/^All/, "all") : "") + " yet.";
