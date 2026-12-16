@@ -55,7 +55,9 @@
   body.team header { display: flex; align-items: center; gap: 12px 28px; padding-top: 16px; padding-bottom: 16px; }
   body.team h1 { margin: 0; }
   body.team h1 img { height: 60px; margin: -10px 0 -10px -5px; }
-  body.team .lede { display: none; }
+  .hint { color: var(--muted); margin: 10px 0 0; }
+  .hint a { color: var(--fg); font-weight: 600; white-space: nowrap; }
+  body.team .lede, body.team .hint { display: none; }
 
   /* The team is the headline: its number, set like one on a bumper. */
   #team-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 20px; margin: 20px 0 0; line-height: 1; }
@@ -166,6 +168,7 @@
            placeholder="Team #" aria-label="Team numbers, separated by commas" autocomplete="off">
     <button type="submit">Find photos</button>
   </form>
+  <p class="hint">Want photos of teams together? Put a comma between them, like <a id="pair" href="?team=1501,2783">1501, 2783</a>.</p>
 </header>
 <main>
   <h2 id="team-title" hidden></h2>
@@ -584,7 +587,7 @@ async function show(text, step) {
   if (!teams.length) {
     clear();
     showFilters(false);
-    $("status").textContent = "Enter a team number, like 3494, or several, like 3494, 1501.";
+    $("status").textContent = "Enter a team number, or several with commas between them, like " + $("pair").textContent + ".";
     return;
   }
   $("team").value = teams.join(", ");
@@ -730,6 +733,8 @@ window.addEventListener("popstate", () => {
 });
 
 document.documentElement.classList.toggle("ftc", program === "ftc");
+// The hint's example: two teams that do have photos together.
+if (program === "ftc") { $("pair").href = "?program=ftc&team=17994,24102"; $("pair").textContent = "17994, 24102"; }
 document.querySelectorAll("#program a")[program === "ftc" ? 1 : 0].setAttribute("aria-current", "page");
 document.querySelector("h1 a").href = homeUrl;
 load().then(fromUrl).catch((err) => {

@@ -13,7 +13,7 @@ Type a team number to see the FIRST Indiana Robotics event photos it appears in.
 
 ## What you can do
 
-- Search one team, or several at once (`3494, 1501`) for photos they are in together.
+- Search one team, or several at once (`1501, 2783`) for photos they are in together.
 - Filter by event, match and camera, and sort by clearest or time taken.
 - Switch between FRC and FTC.
 - Browse Misc, for photos where no team number was found.
