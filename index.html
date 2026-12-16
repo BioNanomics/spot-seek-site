@@ -532,7 +532,7 @@ function home() {
     return;
   }
   const misc = total(index.misc_counts || {});
-  if (misc) list.prepend(el("li", {}, el("a", { href: teamUrl(MISC) }, el("b", {}, "Misc"),
+  if (misc) list.append(el("li", {}, el("a", { href: teamUrl(MISC) }, el("b", {}, "Misc"),
     el("span", {}, "No team"), el("i", {}, count(misc, "photo")))));
   out.append(el("section", {}, el("h3", {}, "Teams with photos ", el("span", {}, String(teams.length))), list));
 }
