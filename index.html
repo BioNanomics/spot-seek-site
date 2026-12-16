@@ -163,7 +163,7 @@
   <p class="lede">Find your team in FIRST Indiana Robotics event photos.</p>
   <form id="f" role="search">
     <input id="team" type="search" inputmode="numeric" maxlength="80"
-           placeholder="3494, 1501" aria-label="Team numbers, separated by commas" autocomplete="off">
+           placeholder="Team #" aria-label="Team numbers, separated by commas" autocomplete="off">
     <button type="submit">Find photos</button>
   </form>
 </header>
@@ -732,7 +732,6 @@ window.addEventListener("popstate", () => {
 document.documentElement.classList.toggle("ftc", program === "ftc");
 document.querySelectorAll("#program a")[program === "ftc" ? 1 : 0].setAttribute("aria-current", "page");
 document.querySelector("h1 a").href = homeUrl;
-if (program === "ftc") $("team").placeholder = "Team number";
 load().then(fromUrl).catch((err) => {
   $("status").textContent = "The photo list didn't load. Check your connection, then reload the page.";
   console.error(err);
