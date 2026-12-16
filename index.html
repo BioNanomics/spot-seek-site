@@ -13,8 +13,10 @@
     /* From the logo: navy #0F1720, orange #FF6B1A, off-white #F4F5F2. */
     --bg: #ffffff; --fg: #0f1720; --muted: #5b6470; --line: #dfe2e6; --card: #f4f5f2;
     --accent: #ff6b1a; --accent-fg: #0f1720; --field: #7c8794;
+    --program: #009cd7;  /* FRC blue. Both program colors are from FIRST's brand guidelines. */
     color-scheme: light dark;
   }
+  :root.ftc { --program: #f57e25; }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #0f1720; --fg: #f4f5f2; --muted: #9ba5b1; --line: #2a3542; --card: #192430; --field: #66727f; }
   }
@@ -37,9 +39,7 @@
   #program { display: flex; padding: 3px; border: 1px solid var(--field); border-radius: 6px; }
   #program a { display: grid; place-items: center; min-width: 56px; height: 38px; padding: 0 12px; border-radius: 4px;
                font-weight: 650; text-decoration: none; }
-  /* FIRST's own program colors, from its brand guidelines. */
-  #program a[aria-current] { background: #009cd7; color: #0f1720; }
-  #program a[aria-current][href*="ftc"] { background: #f57e25; }
+  #program a[aria-current] { background: var(--program); color: var(--accent-fg); }
   #program a:not([aria-current]):hover { background: var(--card); }
   .lede { font-size: 1.125rem; color: var(--muted); margin: 18px 0 20px; }
   form { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
@@ -48,7 +48,7 @@
   input[type=search] { font-size: 1.25rem; font-weight: 600; padding: 0 14px; width: 13ch; min-width: 190px; }
   input[type=search]::placeholder { color: var(--muted); font-weight: 400; opacity: 1; }
   select { padding: 0 10px; max-width: 100%; }
-  button { padding: 0 20px; border: 0; cursor: pointer; background: var(--accent); color: var(--accent-fg); font-weight: 650; }
+  button { padding: 0 20px; border: 0; cursor: pointer; background: var(--program); color: var(--accent-fg); font-weight: 650; }
   button.plain { height: auto; padding: 6px 0; background: none; color: inherit; font-weight: 600;
                  text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px;
                  text-underline-offset: 4px; }
@@ -729,6 +729,7 @@ window.addEventListener("popstate", () => {
   fromUrl();
 });
 
+document.documentElement.classList.toggle("ftc", program === "ftc");
 document.querySelectorAll("#program a")[program === "ftc" ? 1 : 0].setAttribute("aria-current", "page");
 document.querySelector("h1 a").href = homeUrl;
 if (program === "ftc") $("team").placeholder = "Team number";
