@@ -37,7 +37,9 @@
   #program { display: flex; padding: 3px; border: 1px solid var(--field); border-radius: 6px; }
   #program a { display: grid; place-items: center; min-width: 56px; height: 38px; padding: 0 12px; border-radius: 4px;
                font-weight: 650; text-decoration: none; }
-  #program a[aria-current] { background: var(--fg); color: var(--bg); }
+  /* FIRST's own program colors, from its brand guidelines. */
+  #program a[aria-current] { background: #009cd7; color: #0f1720; }
+  #program a[aria-current][href*="ftc"] { background: #f57e25; }
   #program a:not([aria-current]):hover { background: var(--card); }
   .lede { font-size: 1.125rem; color: var(--muted); margin: 18px 0 20px; }
   form { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
